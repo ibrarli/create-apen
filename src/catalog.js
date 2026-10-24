@@ -167,7 +167,18 @@ export const EXTRAS = [
   { value: "env", label: ".env files", hint: ".env + .env.example" },
 ];
 
-export const PACKAGE_MANAGERS = ["npm", "pnpm", "yarn", "bun"];
+// AGENTS.md is the shared brief; every other entry builds on it and pulls it in automatically.
+export const AI_TOOLS = [
+  { value: "agents", label: "AGENTS.md", hint: "one short project brief read by Codex, Cursor, Copilot, Gemini, Windsurf, Zed… so agents don't explore to orient" },
+  { value: "claude", label: "Claude Code", hint: "CLAUDE.md imports AGENTS.md; settings block reads of node_modules, lockfiles, builds and .env" },
+  { value: "skills", label: "Agent skills", hint: "/add-feature, /grill-me, /verify: playbooks loaded only when used" },
+  { value: "subagents", label: "Claude subagents", hint: "code-reviewer + docs-keeper (Haiku), each in its own context window" },
+  { value: "cursor", label: "Cursor", hint: "project rules scoped by folder + .cursorignore" },
+  { value: "copilot", label: "GitHub Copilot", hint: "copilot-instructions.md + path-scoped instructions" },
+  { value: "gemini", label: "Gemini CLI", hint: "reads AGENTS.md + .geminiignore" },
+];
+
+export const PACKAGE_MANAGERS =["npm", "pnpm", "yarn", "bun"];
 
 export const label = (list, value) => list.find((x) => x.value === value)?.label ?? value;
 export const port = (list, value) => list.find((x) => x.value === value)?.port;

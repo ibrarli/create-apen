@@ -13,7 +13,7 @@ import {
 import { runScript } from "../../utils/exec.js";
 import { devBackend } from "./root.js";
 
-const DB_LABEL = { mongodb: "MongoDB", postgres: "PostgreSQL", mysql: "MySQL", sqlserver: "SQL Server", sqlite: "SQLite", none: "None (in-memory)" };
+export const DB_LABEL = { mongodb: "MongoDB", postgres: "PostgreSQL", mysql: "MySQL", sqlserver: "SQL Server", sqlite: "SQLite", none: "None (in-memory)" };
 
 export function generateReadmes(ctx) {
   const { project, config } = ctx;
@@ -66,6 +66,7 @@ ${ctx.project.tree("", { maxDepth: ctx.fullstack ? 5 : 6 })}
   parts.push(addFeature(ctx));
   parts.push(scriptsSection(ctx));
   if (config.extras.includes("env")) parts.push(envSection(ctx));
+  if (ctx.aiInfo) parts.push(aiSection(ctx));
 
   parts.push(`---
 
@@ -345,7 +346,7 @@ function flowSection(ctx) {
   return lines.join("\n");
 }
 
-function frontendConventions(ctx) {
+export function frontendConventions(ctx) {
   const fe = ctx.config.frontend;
   const structure = FRONTEND_STRUCTURES.find((s) => s.value === fe.structure);
   const naming =
@@ -369,7 +370,7 @@ function frontendConventions(ctx) {
   }`;
 }
 
-function backendConventions(ctx) {
+export function backendConventions(ctx) {
   const be = ctx.config.backend;
   const arch = BACKEND_ARCHITECTURES[be.framework].find((a) => a.value === be.architecture);
   const naming = {
@@ -414,10 +415,15 @@ ${backendConventions(ctx)}`;
 }
 
 function addFeature(ctx) {
+  return ["## Adding a new feature", "", "Copy the *users* example. For a `products` feature:", "", ...featureSteps(ctx)].join("\n");
+}
+
+/** Numbered steps for adding a `products` feature, shared by the README and the add-feature skill. */
+export function featureSteps(ctx) {
   const { frontend: fe, backend: be } = ctx.config;
   const fpre = ctx.fullstack ? "frontend/" : "";
   const bpre = ctx.fullstack ? "backend/" : "";
-  const out = ["## Adding a new feature", "", "Copy the *users* example. For a `products` feature:", ""];
+  const out = [];
   let i = 1;
   if (fe) {
     const hooks = fe.framework === "vue" ? "composables" : "hooks";
@@ -456,7 +462,7 @@ function addFeature(ctx) {
     }[be.framework][be.architecture];
     steps.forEach((s) => out.push(`${i++}. **Backend** — ${s}`));
   }
-  return out.join("\n");
+  return out;
 }
 
 function scriptsSection(ctx) {
@@ -518,4 +524,27 @@ function envSection(ctx) {
   }
   const note = "`.env` files are git-ignored; `.env.example` documents every variable — keep it in sync.";
   return `## Environment variables\n\n${note}\n\n| File | Variable | Purpose |\n| --- | --- | --- |\n${rows.map((r) => `| \`${r[0]}\` | \`${r[1]}\` | ${r[2]} |`).join("\n")}`;
+}
+
+function aiSection(ctx) {
+  const { files, tools } = ctx.aiInfo;
+  const why = [
+    "**One source of truth.** `AGENTS.md` holds the brief; the tool-specific files only point to it, so nothing is loaded twice.",
+    ctx.fullstack && "**Context loads when needed.** The root brief is short; `frontend/` and `backend/` details load only when an agent works there.",
+    tools.includes("skills") && "**Playbooks instead of exploration.** Skills list the exact files to read and create, and are loaded only when used.",
+    tools.includes("subagents") && "**Separate context windows.** Reviews and doc updates run in subagents, so they don't fill the main conversation (docs-keeper runs on the cheaper Haiku model).",
+    "**Nothing heavy is read.** Agents are told — and, where the tool supports it, blocked — to skip dependencies, lockfiles, build output and `.env`.",
+    "**A clear finish line.** Every brief names the exact command that proves a change works, so agents don't guess or start servers.",
+  ].filter(Boolean);
+  return `## Working with AI agents
+
+The repo ships context files so coding agents (Claude Code, Codex, Cursor, Copilot, Gemini…) start with the right picture instead of exploring — fewer tokens, fewer wrong guesses.
+
+| File | What it does |
+| --- | --- |
+${files.map(([file, text]) => `| \`${file}\` | ${text} |`).join("\n")}
+
+${why.map((w) => `- ${w}`).join("\n")}
+
+Keep \`AGENTS.md\` short and current: agents read every line of it on every task.`;
 }

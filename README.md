@@ -32,6 +32,7 @@ npm create apen@latest
 - installs dependencies (npm / pnpm / yarn / bun, `dotnet restore`, Python venv + pip),
 - adds Docker, docker-compose with your database, CI, Prettier and `.env` files,
 - writes a README that explains the structure and walks through a request from the UI to the database,
+- adds `AGENTS.md`, `CLAUDE.md`, skills, subagents and Cursor/Copilot/Gemini rules so AI coding agents work faster on fewer tokens,
 - creates a git repository with a first commit.
 
 Built by [Apen Apps](https://www.apenapps.com). The terminal UI uses the Apen brand colors.
@@ -98,6 +99,22 @@ You can also generate **frontend only** or **backend only** projects.
 - **GitHub Actions CI**: builds every app, plus `docker compose build`.
 - **.env files**: `.env` and `.env.example` for every app.
 
+### AI coding agents
+
+Pick the agents you use and the project ships with context files for them, so they start with the right picture instead of spending tokens exploring:
+
+| Option | What you get |
+| --- | --- |
+| `agents` | `AGENTS.md`: a short brief with the stack, the exact run/check commands, the rules and what not to read. Read by Codex, Cursor, Copilot, Gemini, Windsurf, Zed and others. Full-stack repos also get `frontend/AGENTS.md` and `backend/AGENTS.md` with the folder map, request flow and conventions, loaded only when an agent works on that side. |
+| `claude` | `CLAUDE.md` (imports `AGENTS.md`, plus per-side `CLAUDE.md` files that load on demand) and `.claude/settings.json`, which allows the check commands and blocks reading `node_modules`, lockfiles, build output and `.env`. |
+| `skills` | `.claude/skills/`: `/add-feature` lists the exact files to copy and create for a new resource, `/grill-me` makes the agent interview you until the spec is clear, `/verify` runs the right type-check/build and fixes failures. Skills load only when used. |
+| `subagents` | `.claude/agents/`: `code-reviewer` checks the diff against the conventions, and `docs-keeper` (Haiku) keeps `AGENTS.md` and the README current. Each runs in its own context window. |
+| `cursor` | `.cursor/rules/` (always-on pointer plus folder-scoped rules) and `.cursorignore`. |
+| `copilot` | `.github/copilot-instructions.md` and path-scoped `.github/instructions/*.instructions.md`. |
+| `gemini` | `.gemini/settings.json` (loads `AGENTS.md`) and `.geminiignore`. |
+
+Every tool file points to `AGENTS.md` instead of copying it, so there is one brief to keep current and nothing is loaded twice.
+
 ## What the generated project looks like
 
 Each project ships with a small **users** feature that runs through every layer, so the wiring is already in place:
@@ -121,6 +138,7 @@ npx create-apen [project-name] [options]
 --frontend <name>   react | next | vue
 --backend <name>    express | dotnet | fastapi
 --extras <list>     comma-separated: docker,prettier,ci,env
+--ai <list>         comma-separated: agents,claude,skills,subagents,cursor,copilot,gemini (or none)
 --pm <name>         npm | pnpm | yarn | bun
 --no-install        skip installing dependencies
 --no-git            skip git init + first commit
@@ -159,7 +177,7 @@ src/
 └── generators/
     ├── frontend/         # react.js (React + Next.js), vue.js, folder-structure map, styles
     ├── backend/          # express.js, dotnet.js, fastapi.js
-    └── shared/           # docker, root files (CI, gitignore, scripts), README
+    └── shared/           # docker, root files (CI, gitignore, scripts), README, AI agent files
 ```
 
 Templates are written once in TypeScript. JavaScript variants come from stripping the types with [sucrase](https://github.com/alangpierce/sucrase), so the two never drift apart.

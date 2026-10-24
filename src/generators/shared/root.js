@@ -30,6 +30,7 @@ export function generateRoot(ctx) {
       ".env.local",
       ".env.*.local",
       "*.db",
+      ...(config.ai?.includes("claude") ? ["", "# AI agents (personal overrides)", ".claude/settings.local.json", "CLAUDE.local.md"] : []),
       "",
       "# editors & OS",
       ".vs/",

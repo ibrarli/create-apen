@@ -14,6 +14,7 @@ import {
   REACT_STATE,
   BACKEND_ARCHITECTURES,
   EXTRAS,
+  AI_TOOLS,
   PACKAGE_MANAGERS,
 } from "./catalog.js";
 import { toPackageName } from "./utils/naming.js";
@@ -78,6 +79,7 @@ export async function collectConfig(flags) {
     frontend: null,
     backend: null,
     extras: [],
+    ai: [],
     pm: flags.pm,
     install: flags.install,
     git: flags.git,
@@ -149,6 +151,15 @@ export async function collectConfig(flags) {
     options: EXTRAS,
     initialValues: EXTRAS.map((e) => e.value),
   }));
+
+  // ── AI coding agents ────────────────────────────────────
+  const ai = flags.ai ?? (await q.multiselect({
+    message: "AI coding agents",
+    options: AI_TOOLS,
+    initialValues: ["agents", "claude", "skills"],
+  }));
+  // Every tool file points to AGENTS.md, so it comes along with any of them.
+  config.ai = ai.length && !ai.includes("agents") ? ["agents", ...ai] : ai;
 
   const usesNode = config.frontend || config.backend?.framework === "express" || type === "fullstack";
   if (usesNode && !config.pm) {

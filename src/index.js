@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import * as p from "./ui/prompts.js";
 import { banner, bold, dim, orange, blue, gradient } from "./ui/theme.js";
 import { collectConfig, Cancelled } from "./questions.js";
-import { FRONTENDS, BACKENDS, PRESETS, EXTRAS, port, label } from "./catalog.js";
+import { FRONTENDS, BACKENDS, PRESETS, EXTRAS, AI_TOOLS, port, label } from "./catalog.js";
 import { Project } from "./utils/project.js";
 import { hasCommand, commandVersion, run, detectPackageManager, runScript } from "./utils/exec.js";
 import { pascal, snake } from "./utils/naming.js";
@@ -18,6 +18,7 @@ import { generateFastapi } from "./generators/backend/fastapi.js";
 import { generateDocker } from "./generators/shared/docker.js";
 import { generateRoot } from "./generators/shared/root.js";
 import { generateReadmes } from "./generators/shared/readme.js";
+import { generateAi } from "./generators/shared/ai.js";
 
 const require = createRequire(import.meta.url);
 const { version } = require("../package.json");
@@ -32,6 +33,7 @@ ${bold("Options")}
   --frontend <name>   ${FRONTENDS.map((x) => x.value).join(" | ")}
   --backend <name>    ${BACKENDS.map((x) => x.value).join(" | ")}
   --extras <list>     comma-separated: ${EXTRAS.map((x) => x.value).join(",")}
+  --ai <list>         comma-separated: ${AI_TOOLS.map((x) => x.value).join(",")} ${dim("(or none)")}
   --pm <name>         npm | pnpm | yarn | bun
   --no-install        skip installing dependencies
   --no-git            skip git init + first commit
@@ -43,6 +45,7 @@ ${bold("Examples")}
   npx create-apen my-shop --preset mern
   npx create-apen dashboard --preset next-dotnet --yes
   npx create-apen web --type frontend --frontend vue
+  npx create-apen api --type backend --backend fastapi --ai agents,claude,skills,subagents
 `;
 
 export function parseArgs(argv) {
@@ -66,6 +69,7 @@ export function parseArgs(argv) {
     else if (arg === "--backend") flags.backend = value();
     else if (arg === "--pm") flags.pm = value();
     else if (arg === "--extras") flags.extras = value().split(",").filter(Boolean);
+    else if (arg === "--ai") flags.ai = value().split(",").filter((x) => x && x !== "none");
     else if (arg.startsWith("-")) throw new Error(`Unknown option ${arg}`);
     else flags.name ??= arg;
   }
@@ -73,6 +77,8 @@ export function parseArgs(argv) {
   if (flags.type && !["fullstack", "frontend", "backend"].includes(flags.type)) throw new Error(`Unknown type "${flags.type}"`);
   if (flags.frontend && !FRONTENDS.some((x) => x.value === flags.frontend)) throw new Error(`Unknown frontend "${flags.frontend}"`);
   if (flags.backend && !BACKENDS.some((x) => x.value === flags.backend)) throw new Error(`Unknown backend "${flags.backend}"`);
+  const badAi = flags.ai?.find((x) => !AI_TOOLS.some((t) => t.value === x));
+  if (badAi) throw new Error(`Unknown AI tool "${badAi}"`);
   if (flags.pm && !["npm", "pnpm", "yarn", "bun"].includes(flags.pm)) throw new Error(`Unknown package manager "${flags.pm}"`);
   return flags;
 }
@@ -114,6 +120,7 @@ export function buildProject(config) {
   }
   if (config.extras.includes("docker")) ctx.dockerInfo = generateDocker(ctx);
   generateRoot(ctx);
+  ctx.aiInfo = generateAi(ctx);
   generateReadmes(ctx);
   return ctx;
 }
@@ -243,6 +250,6 @@ export async function main(argv = process.argv.slice(2)) {
     config.frontend && `${blue("Frontend")}  http://localhost:${ctx.frontendPort}`,
     config.backend && `${orange("API")}       http://localhost:${ctx.apiPort}/api`,
   ].filter(Boolean);
-  p.note([...next.map((l) => `${dim("$")} ${l}`), "", ...urls, "", dim("README.md explains the structure and the request flow.")].join("\n"), "Next steps");
+  p.note([...next.map((l) => `${dim("$")} ${l}`), "", ...urls, "", dim("README.md explains the structure and the request flow."), ...(ctx.aiInfo ? [dim("AGENTS.md briefs your AI coding agent.")] : [])].join("\n"), "Next steps");
   p.outro(`${gradient("Happy building!")} ${dim("— Apen Apps")}`);
 }
