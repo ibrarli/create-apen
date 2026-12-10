@@ -24,6 +24,7 @@ export function generateRoot(ctx) {
       "*.pyc",
       "*.tsbuildinfo",
       "next-env.d.ts",
+      ...(ctx.mobile ? [".expo/", "expo-env.d.ts", "web-build/", "*.jks", "*.p8", "*.p12", "*.mobileprovision"] : []),
       "",
       "# env & local data",
       ".env",
@@ -70,11 +71,12 @@ export function generateRoot(ctx) {
   // Root package.json: one command to run the whole stack.
   if (ctx.fullstack) {
     const pm = config.pm;
+    const dir = ctx.feDir;
     const scripts = {
-      dev: `concurrently -n frontend,backend -c "#00aeef,#f15a29" "${runScript(pm, "dev:frontend")}" "${runScript(pm, "dev:backend")}"`,
-      "dev:frontend": `cd frontend && ${runScript(pm, "dev")}`,
+      dev: `concurrently -n ${dir},backend -c "#00aeef,#f15a29" "${runScript(pm, `dev:${dir}`)}" "${runScript(pm, "dev:backend")}"`,
+      [`dev:${dir}`]: `cd ${dir} && ${runScript(pm, "dev")}`,
       "dev:backend": devBackend(ctx),
-      build: `cd frontend && ${runScript(pm, "build")}`,
+      build: `cd ${dir} && ${runScript(pm, "build")}`,
     };
     if (be.framework === "dotnet") scripts["build:backend"] = `dotnet build backend/${ctx.backendInfo.N}.sln`;
     if (be.framework === "express" && be.language === "ts") scripts["build:backend"] = `cd backend && ${runScript(pm, "build")}`;
@@ -109,7 +111,7 @@ function ciWorkflow(ctx) {
   const { config } = ctx;
   const fe = config.frontend;
   const be = config.backend;
-  const fd = ctx.fullstack ? "frontend" : ".";
+  const fd = ctx.fullstack ? ctx.feDir : ".";
   const bd = ctx.fullstack ? "backend" : ".";
   const jobs = [];
   const nodeSetup = (dir) => `
@@ -121,10 +123,16 @@ function ciWorkflow(ctx) {
 
   if (fe) {
     jobs.push(`
-  frontend:
+  ${ctx.feDir}:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4${nodeSetup(fd)}
+      - uses: actions/checkout@v4${nodeSetup(fd)}${
+        ctx.mobile && fe.language === "ts"
+          ? `
+      - run: npm run typecheck
+        working-directory: ${fd}`
+          : ""
+      }
       - run: npm run build
         working-directory: ${fd}`);
   }

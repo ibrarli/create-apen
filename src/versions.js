@@ -23,6 +23,20 @@ export const NPM = {
   "@reduxjs/toolkit": "^2.13.0",
   "react-redux": "^9.3.0",
   "@tanstack/react-query": "^5.104.5",
+  // mobile (Expo SDK 58 — versions from expo/bundledNativeModules.json)
+  expo: "~58.1.2",
+  "expo-router": "~58.0.35",
+  "expo-constants": "~58.0.16",
+  "expo-linking": "~58.0.17",
+  "expo-status-bar": "~58.0.6",
+  "react-native": "0.88.2",
+  "react-native-safe-area-context": "~5.11.1",
+  "react-native-screens": "~4.31.0",
+  "react-native-web": "~0.21.4",
+  "@expo/metro-runtime": "~58.0.19",
+  "expo-react": "19.3.0",
+  // AI
+  "@anthropic-ai/sdk": "^1.19.0",
   // backend
   express: "^5.3.0",
   cors: "^2.8.6",
@@ -52,6 +66,14 @@ export const PYTHON = {
   psycopg: "psycopg[binary]>=3.2",
   pymysql: "PyMySQL>=1.1",
   pydanticSettings: "pydantic-settings>=2.4",
+  anthropic: "anthropic>=2.19",
 };
+
+export const NUGET = {
+  anthropic: ["Anthropic", "13.*"],
+};
+
+/** Default Claude model for the generated AI chat feature (override with ANTHROPIC_MODEL). */
+export const CLAUDE_MODEL = "claude-opus-5-5";
 
 export const DOTNET_DEFAULT_MAJOR = 10;

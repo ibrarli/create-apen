@@ -1,8 +1,9 @@
 // Everything the CLI can generate. Questions, presets and generators all read from here.
 
 export const PROJECT_TYPES = [
-  { value: "fullstack", label: "Full-stack", hint: "frontend + backend in one repo" },
-  { value: "frontend", label: "Frontend only" },
+  { value: "fullstack", label: "Full-stack", hint: "web or mobile app + backend in one repo" },
+  { value: "frontend", label: "Frontend only", hint: "web app (React, Next.js, Vue)" },
+  { value: "mobile", label: "Mobile app only", hint: "React Native + Expo (iOS, Android, web)" },
   { value: "backend", label: "Backend only" },
 ];
 
@@ -13,6 +14,8 @@ export const PRESETS = [
   { value: "react-dotnet", label: "React + .NET", hint: "React (Vite) · ASP.NET Core · SQL Server", frontend: "react", backend: "dotnet", database: "sqlserver" },
   { value: "next-express", label: "Next.js + Express", hint: "Next.js · Express · PostgreSQL", frontend: "next", backend: "express", database: "postgres" },
   { value: "vue-fastapi", label: "Vue + FastAPI", hint: "Vue (Vite) · FastAPI · PostgreSQL", frontend: "vue", backend: "fastapi", database: "postgres" },
+  { value: "expo-express", label: "Mobile + Express", hint: "React Native (Expo) · Express · PostgreSQL", frontend: "expo", backend: "express", database: "postgres" },
+  { value: "expo-fastapi", label: "Mobile + FastAPI", hint: "React Native (Expo) · FastAPI · PostgreSQL", frontend: "expo", backend: "fastapi", database: "postgres" },
   { value: "custom", label: "Custom", hint: "pick every piece yourself" },
 ];
 
@@ -20,7 +23,10 @@ export const FRONTENDS = [
   { value: "react", label: "React (Vite)", port: 5173 },
   { value: "next", label: "Next.js (App Router)", port: 3000 },
   { value: "vue", label: "Vue 3 (Vite)", port: 5173 },
+  { value: "expo", label: "React Native (Expo)", hint: "mobile: iOS, Android + web", port: 8081, mobile: true },
 ];
+
+export const isMobile = (framework) => FRONTENDS.find((x) => x.value === framework)?.mobile === true;
 
 export const BACKENDS = [
   { value: "express", label: "Node.js + Express", port: 4000 },
@@ -165,7 +171,13 @@ export const EXTRAS = [
   { value: "prettier", label: "Prettier + EditorConfig", hint: "consistent formatting" },
   { value: "ci", label: "GitHub Actions CI", hint: "build & check on every push" },
   { value: "env", label: ".env files", hint: ".env + .env.example" },
+  { value: "agents", label: "AI agent rules", hint: "AGENTS.md + CLAUDE.md so coding agents follow your conventions" },
+  { value: "mcp", label: "MCP servers", hint: ".mcp.json: library docs, browser testing, database" },
+  { value: "ai", label: "AI chat feature", hint: "Claude-powered /api/chat endpoint + chat screen", default: false },
 ];
+
+/** Extras that are pre-selected (everything except opt-in features). */
+export const DEFAULT_EXTRAS = EXTRAS.filter((e) => e.default !== false).map((e) => e.value);
 
 export const PACKAGE_MANAGERS = ["npm", "pnpm", "yarn", "bun"];
 

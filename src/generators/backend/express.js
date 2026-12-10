@@ -1,6 +1,6 @@
 // Node.js + Express generator: layered (MVC), modular, or clean architecture.
 import path from "node:path";
-import { NPM } from "../../versions.js";
+import { NPM, CLAUDE_MODEL } from "../../versions.js";
 import { dedent } from "../../utils/project.js";
 
 // Where each piece lives for every architecture.
@@ -20,6 +20,10 @@ const FILES = {
     notFound: "src/middlewares/not-found.ts",
     app: "src/app.ts",
     server: "src/server.ts",
+    chatService: "src/services/chat.service.ts",
+    chatController: "src/controllers/chat.controller.ts",
+    chatSchema: "src/validators/chat.validator.ts",
+    chatRoutes: "src/routes/chat.routes.ts",
   },
   modular: {
     env: "src/shared/config/env.ts",
@@ -36,6 +40,10 @@ const FILES = {
     notFound: "src/shared/middlewares/not-found.ts",
     app: "src/app.ts",
     server: "src/server.ts",
+    chatService: "src/modules/chat/chat.service.ts",
+    chatController: "src/modules/chat/chat.controller.ts",
+    chatSchema: "src/modules/chat/chat.schema.ts",
+    chatRoutes: "src/modules/chat/chat.routes.ts",
   },
   clean: {
     entity: "src/domain/entities/user.ts",
@@ -54,6 +62,12 @@ const FILES = {
     notFound: "src/presentation/http/middlewares/not-found.ts",
     app: "src/presentation/http/app.ts",
     server: "src/main.ts",
+    chatPort: "src/application/ports/chat-model.ts",
+    sendChatMessage: "src/application/use-cases/send-chat-message.ts",
+    chatService: "src/infrastructure/ai/claude-chat-model.ts",
+    chatController: "src/presentation/http/controllers/chat-controller.ts",
+    chatSchema: "src/presentation/http/validators/chat-schema.ts",
+    chatRoutes: "src/presentation/http/routes/chat-routes.ts",
   },
 };
 
@@ -90,6 +104,7 @@ export function generateExpress(ctx) {
       port: Number(process.env.PORT ?? ${ctx.apiPort}),
       clientUrl: process.env.CLIENT_URL ?? "http://localhost:${ctx.frontendPort}",
       ${db === "none" ? "" : `databaseUrl: process.env.DATABASE_URL ?? "${DB_URLS[db](ctx.dbName)}",`}
+      ${ctx.ai ? `anthropicModel: process.env.ANTHROPIC_MODEL ?? "${CLAUDE_MODEL}",` : ""}
     };
     `
   );
@@ -183,7 +198,7 @@ export function generateExpress(ctx) {
       ${repoImports}
       ${repositoryHelpers(db)}
       export class ${repoClass} implements UserRepository {
-        ${methods.join("\n\n")}
+        ${methods.join("\n\n        ")}
       }
       `
       : `
@@ -191,7 +206,7 @@ export function generateExpress(ctx) {
       ${repositoryHelpers(db)}
       // Data access only — no business rules here.
       export const userRepository = {
-        ${methods.join(",\n\n")},
+        ${methods.join(",\n\n        ")},
       };
       `
   );
@@ -360,6 +375,7 @@ export function generateExpress(ctx) {
       `
       import { Router } from "express";
       import { userRoutes } from "${imp("router", "routes")}";
+      ${ctx.ai ? `import { chatRoutes } from "${imp("router", "chatRoutes")}";` : ""}
 
       // Every feature router is mounted here, under /api.
       export const apiRouter = Router();
@@ -368,6 +384,7 @@ export function generateExpress(ctx) {
         res.json({ data: { status: "ok", uptime: process.uptime() } });
       });
       apiRouter.use("/users", userRoutes);
+      ${ctx.ai ? `apiRouter.use("/chat", chatRoutes);` : ""}
       `
     );
   }
@@ -424,10 +441,11 @@ export function generateExpress(ctx) {
       import { env } from "${imp("app", "env")}";
       import type { UserController } from "${imp("app", "controller")}";
       import { createUserRoutes } from "${imp("app", "routes")}";
+      ${ctx.ai ? `import type { ChatController } from "${imp("app", "chatController")}";\n      import { createChatRoutes } from "${imp("app", "chatRoutes")}";` : ""}
       import { errorHandler } from "${imp("app", "errorHandler")}";
       import { notFound } from "${imp("app", "notFound")}";
 
-      export function createApp(deps: { userController: UserController }) {
+      export function createApp(deps: { userController: UserController${ctx.ai ? "; chatController: ChatController" : ""} }) {
         const app = express();
         ${middlewareSetup}
 
@@ -435,6 +453,7 @@ export function generateExpress(ctx) {
           res.json({ data: { status: "ok", uptime: process.uptime() } });
         });
         app.use("/api/users", createUserRoutes(deps.userController));
+        ${ctx.ai ? `app.use("/api/chat", createChatRoutes(deps.chatController));` : ""}
 
         app.use(notFound);
         app.use(errorHandler);
@@ -452,13 +471,25 @@ export function generateExpress(ctx) {
       import { ListUsers } from "${imp("server", "listUsers")}";
       import { CreateUser } from "${imp("server", "createUser")}";
       import { UserController } from "${imp("server", "controller")}";
+      ${
+        ctx.ai
+          ? `import { ClaudeChatModel } from "${imp("server", "chatService")}";
+      import { SendChatMessage } from "${imp("server", "sendChatMessage")}";
+      import { ChatController } from "${imp("server", "chatController")}";`
+          : ""
+      }
       import { createApp } from "${imp("server", "app")}";
 
       await connectDatabase();
 
       const userRepository = new ${repoClass}();
       const userController = new UserController(new ListUsers(userRepository), new CreateUser(userRepository));
-      const app = createApp({ userController });
+      ${
+        ctx.ai
+          ? `const chatController = new ChatController(new SendChatMessage(new ClaudeChatModel(env.anthropicModel)));
+      const app = createApp({ userController, chatController });`
+          : "const app = createApp({ userController });"
+      }
 
       app.listen(env.port, () => {
         console.log(\`🚀 API ready on http://localhost:\${env.port}/api\`);
@@ -506,6 +537,8 @@ export function generateExpress(ctx) {
     );
   }
 
+  if (ctx.ai) writeChat(ctx, { F, write, imp, clean, errorName });
+
   // ── package.json / tsconfig / env ───────────────────────
   const entry = F.server;
   const pick = (names) => Object.fromEntries(names.filter(Boolean).map((n) => [n, NPM[n]]));
@@ -529,7 +562,7 @@ export function generateExpress(ctx) {
           ...(ctx.extras.includes("prettier") && { format: "prettier --write ." }),
         },
     engines: { node: ">=20" },
-    dependencies: pick(["express", "cors", "helmet", "morgan", "dotenv", "zod", ...dbDeps]),
+    dependencies: pick(["express", "cors", "helmet", "morgan", "dotenv", "zod", ...dbDeps, ctx.ai && "@anthropic-ai/sdk"]),
     devDependencies: pick([
       ts && "typescript",
       ts && "tsx",
@@ -566,6 +599,7 @@ export function generateExpress(ctx) {
       `PORT=${ctx.apiPort}`,
       `CLIENT_URL=http://localhost:${ctx.frontendPort}`,
       db !== "none" && `DATABASE_URL=${DB_URLS[db](ctx.dbName)}`,
+      ctx.ai && ANTHROPIC_ENV,
     ]
       .filter(Boolean)
       .join("\n");
@@ -576,6 +610,7 @@ export function generateExpress(ctx) {
   const js = (p) => (ts ? p : p.replace(/\.ts$/, ".js"));
   return {
     entry: F.server,
+    chatFile: ctx.ai ? js(F.chatService) : null,
     flowFiles: clean
       ? [
           ["Route", js(F.routes)],
@@ -589,8 +624,232 @@ export function generateExpress(ctx) {
           ["Service", js(F.service)],
           ["Repository", js(F.repository)],
         ],
-    folders: foldersFor(be.architecture, db),
+    folders: foldersFor(be.architecture, db, ctx.ai),
   };
+}
+
+/** .env lines for the AI chat. The key stays commented: an empty value would hide an `ant auth login` profile. */
+export const ANTHROPIC_ENV = `# Claude API: run \`ant auth login\` once, or set a key from https://platform.claude.com
+# ANTHROPIC_API_KEY=
+ANTHROPIC_MODEL=${CLAUDE_MODEL}`;
+
+// The AI chat feature: POST /api/chat → validate → Claude. Same contract in every backend.
+function writeChat(ctx, { F, write, imp, clean, errorName }) {
+  const callClaude = (indent) =>
+    `
+    let response: Anthropic.Beta.BetaMessage;
+    try {
+      response = await ${clean ? "this.client" : "client"}.beta.messages.create({
+        model: ${clean ? "this.model" : "env.anthropicModel"},
+        max_tokens: 16000,
+        // Chat replies rarely need deep reasoning; raise effort for harder tasks.
+        output_config: { effort: "low" },
+        // If a safety classifier declines, a fallback model answers within the same call.
+        betas: ["server-side-fallback-2026-07-01"],
+        fallbacks: "default",
+        system: SYSTEM_PROMPT,
+        messages,
+      });
+    } catch (err) {
+      throw toHttpError(err);
+    }
+    if (response.stop_reason === "refusal") {
+      throw new ${errorName}(422, "Claude declined to answer this request.");
+    }
+    const reply = response.content
+      .filter((block): block is Anthropic.Beta.BetaTextBlock => block.type === "text")
+      .map((block) => block.text)
+      .join("");
+    return { reply, model: response.model };`
+      .split("\n")
+      .join("\n" + " ".repeat(indent));
+
+  const reindent = (text, pad) => text.split("\n").join("\n" + " ".repeat(pad));
+  const helpers = (pad) =>
+    reindent(
+      `
+    const SYSTEM_PROMPT = ${JSON.stringify(`You are the assistant inside ${ctx.title}. Answer clearly and briefly. Use plain text unless the user asks for code.`)};
+
+    /** Maps Claude API failures to HTTP errors the client can show. */
+    function toHttpError(err: unknown): unknown {
+      if (err instanceof Anthropic.CredentialsError || err instanceof Anthropic.AuthenticationError) {
+        return new ${errorName}(503, "Claude credentials are missing or invalid. Run \`ant auth login\` or set ANTHROPIC_API_KEY, then restart the API.");
+      }
+      if (err instanceof Anthropic.RateLimitError) return new ${errorName}(429, "Claude is rate limited. Try again in a moment.");
+      if (err instanceof Anthropic.BadRequestError) return new ${errorName}(400, err.message);
+      if (err instanceof Anthropic.APIConnectionError) return new ${errorName}(502, "Could not reach the Claude API.");
+      if (err instanceof Anthropic.APIError) return new ${errorName}(502, \`Claude API error: \${err.message}\`);
+      return err;
+    }`,
+      pad
+    );
+
+  write(
+    "chatSchema",
+    `
+    import { z } from "zod";
+
+    // The client sends the whole conversation each turn; the API itself is stateless.
+    export const chatSchema = z.object({
+      messages: z
+        .array(
+          z.object({
+            role: z.enum(["user", "assistant"]),
+            content: z.string().trim().min(1, "Messages cannot be empty").max(8000, "Messages are limited to 8000 characters"),
+          })
+        )
+        .min(1, "Send at least one message")
+        .max(50, "Conversations are limited to 50 messages")
+        .refine((messages) => messages.at(-1)?.role === "user", { error: "The last message must come from the user" }),
+    });
+
+    export type ChatInput = z.infer<typeof chatSchema>;
+    `
+  );
+
+  if (clean) {
+    write(
+      "chatPort",
+      `
+      export interface ChatMessage {
+        role: "user" | "assistant";
+        content: string;
+      }
+
+      export interface ChatReply {
+        reply: string;
+        model: string;
+      }
+
+      /** What the application needs from a language model. Infrastructure provides the implementation. */
+      export interface ChatModel {
+        reply(messages: ChatMessage[]): Promise<ChatReply>;
+      }
+      `,
+      { typesOnly: true }
+    );
+    write(
+      "sendChatMessage",
+      `
+      import type { ChatMessage, ChatModel, ChatReply } from "${imp("sendChatMessage", "chatPort")}";
+
+      export class SendChatMessage {
+        private readonly model: ChatModel;
+
+        constructor(model: ChatModel) {
+          this.model = model;
+        }
+
+        execute(messages: ChatMessage[]): Promise<ChatReply> {
+          return this.model.reply(messages);
+        }
+      }
+      `
+    );
+    write(
+      "chatService",
+      `
+      import Anthropic from "@anthropic-ai/sdk";
+      import type { ChatMessage, ChatModel, ChatReply } from "${imp("chatService", "chatPort")}";
+      import { ${errorName} } from "${imp("chatService", "httpError")}";
+      ${helpers(2)}
+
+      /** ChatModel backed by the Claude API. The key stays on the server; clients only see /api/chat. */
+      export class ClaudeChatModel implements ChatModel {
+        // Reads ANTHROPIC_API_KEY, or the profile saved by \`ant auth login\`.
+        private readonly client = new Anthropic();
+        private readonly model: string;
+
+        constructor(model: string) {
+          this.model = model;
+        }
+
+        async reply(messages: ChatMessage[]): Promise<ChatReply> {${callClaude(6)}
+        }
+      }
+      `
+    );
+    write(
+      "chatController",
+      `
+      import type { Request, Response } from "express";
+      import type { SendChatMessage } from "${imp("chatController", "sendChatMessage")}";
+      import { chatSchema } from "${imp("chatController", "chatSchema")}";
+
+      export class ChatController {
+        private readonly sendChatMessage: SendChatMessage;
+
+        constructor(sendChatMessage: SendChatMessage) {
+          this.sendChatMessage = sendChatMessage;
+        }
+
+        send = async (req: Request, res: Response) => {
+          const { messages } = chatSchema.parse(req.body);
+          res.json({ data: await this.sendChatMessage.execute(messages) });
+        };
+      }
+      `
+    );
+    write(
+      "chatRoutes",
+      `
+      import { Router } from "express";
+      import type { ChatController } from "${imp("chatRoutes", "chatController")}";
+
+      export function createChatRoutes(controller: ChatController) {
+        const router = Router();
+        router.post("/", controller.send);
+        return router;
+      }
+      `
+    );
+    return;
+  }
+
+  write(
+    "chatService",
+    `
+    import Anthropic from "@anthropic-ai/sdk";
+    import { env } from "${imp("chatService", "env")}";
+    import { ${errorName} } from "${imp("chatService", "httpError")}";
+    import type { ChatInput } from "${imp("chatService", "chatSchema")}";
+
+    // Reads ANTHROPIC_API_KEY, or the profile saved by \`ant auth login\`. The key never leaves the server.
+    const client = new Anthropic();
+    ${helpers(0)}
+
+    export const chatService = {
+      async reply(messages: ChatInput["messages"]) {${callClaude(4)}
+      },
+    };
+    `
+  );
+  write(
+    "chatController",
+    `
+    import type { Request, Response } from "express";
+    import { chatService } from "${imp("chatController", "chatService")}";
+    import { chatSchema } from "${imp("chatController", "chatSchema")}";
+
+    export const chatController = {
+      async send(req: Request, res: Response) {
+        const { messages } = chatSchema.parse(req.body);
+        res.json({ data: await chatService.reply(messages) });
+      },
+    };
+    `
+  );
+  write(
+    "chatRoutes",
+    `
+    import { Router } from "express";
+    import { chatController } from "${imp("chatRoutes", "chatController")}";
+
+    export const chatRoutes = Router();
+
+    chatRoutes.post("/", chatController.send);
+    `
+  );
 }
 
 function databaseModule(db, envImport) {
@@ -763,13 +1022,13 @@ function repositoryMethods(db) {
   }
 }
 
-function foldersFor(architecture, db) {
+function foldersFor(architecture, db, ai) {
   const dbText = db === "none" ? "In-memory store (no database selected)." : "Database connection and starter schema.";
   if (architecture === "layered")
     return [
       ["src/routes/", "URL → controller mapping. `index` mounts every router under `/api`."],
       ["src/controllers/", "Parse/validate the request, call a service, send the response."],
-      ["src/services/", "Business rules (e.g. *email must be unique*)."],
+      ["src/services/", `Business rules (e.g. *email must be unique*)${ai ? "; `chat.service` calls Claude" : ""}.`],
       ["src/repositories/", "Data access only — the only layer that talks to the database."],
       ["src/models/", db === "mongodb" ? "Mongoose schemas and domain types." : "Domain types."],
       ["src/validators/", "Zod schemas for request bodies."],
@@ -780,13 +1039,14 @@ function foldersFor(architecture, db) {
   if (architecture === "modular")
     return [
       ["src/modules/users/", "The users module: routes, controller, service, repository, model and schema side by side."],
+      ...(ai ? [["src/modules/chat/", "The chat module: `POST /api/chat` → schema → service → Claude API."]] : []),
       ["src/shared/", "Cross-module infrastructure: config, database, errors, middlewares."],
       ["src/routes.ts", "Mounts every module router under `/api`."],
     ];
   return [
     ["src/domain/", "Entities and repository *contracts*. No framework imports."],
-    ["src/application/", "Use cases (`ListUsers`, `CreateUser`) and application errors."],
-    ["src/infrastructure/", `Concrete implementations: config, ${dbText.toLowerCase().replace(/\.$/, "")}, repositories.`],
+    ["src/application/", `Use cases (\`ListUsers\`, \`CreateUser\`${ai ? ", `SendChatMessage`" : ""}) and application errors${ai ? "; `ports/` holds the `ChatModel` contract" : ""}.`],
+    ["src/infrastructure/", `Concrete implementations: config, ${dbText.toLowerCase().replace(/\.$/, "")}, repositories${ai ? ", `ai/` (Claude)" : ""}.`],
     ["src/presentation/http/", "Express app, controllers, routes, validators, middlewares."],
     ["src/main.ts", "Composition root — wires repositories → use cases → controllers."],
   ];

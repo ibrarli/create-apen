@@ -5,19 +5,21 @@ import { createRequire } from "node:module";
 import * as p from "./ui/prompts.js";
 import { banner, bold, dim, orange, blue, gradient } from "./ui/theme.js";
 import { collectConfig, Cancelled } from "./questions.js";
-import { FRONTENDS, BACKENDS, PRESETS, EXTRAS, port, label } from "./catalog.js";
+import { FRONTENDS, BACKENDS, PRESETS, EXTRAS, port, label, isMobile } from "./catalog.js";
 import { Project } from "./utils/project.js";
 import { hasCommand, commandVersion, run, detectPackageManager, runScript } from "./utils/exec.js";
 import { pascal, snake } from "./utils/naming.js";
 import { DOTNET_DEFAULT_MAJOR } from "./versions.js";
 import { generateReact } from "./generators/frontend/react.js";
 import { generateVue } from "./generators/frontend/vue.js";
+import { generateExpo } from "./generators/frontend/expo.js";
 import { generateExpress } from "./generators/backend/express.js";
 import { generateDotnet } from "./generators/backend/dotnet.js";
 import { generateFastapi } from "./generators/backend/fastapi.js";
 import { generateDocker } from "./generators/shared/docker.js";
 import { generateRoot } from "./generators/shared/root.js";
 import { generateReadmes } from "./generators/shared/readme.js";
+import { generateAgentFiles } from "./generators/shared/agents.js";
 
 const require = createRequire(import.meta.url);
 const { version } = require("../package.json");
@@ -28,7 +30,7 @@ ${bold("Usage")}
 
 ${bold("Options")}
   --preset <name>     ${PRESETS.map((x) => x.value).join(" | ")}
-  --type <type>       fullstack | frontend | backend
+  --type <type>       fullstack | frontend | mobile | backend
   --frontend <name>   ${FRONTENDS.map((x) => x.value).join(" | ")}
   --backend <name>    ${BACKENDS.map((x) => x.value).join(" | ")}
   --extras <list>     comma-separated: ${EXTRAS.map((x) => x.value).join(",")}
@@ -43,6 +45,8 @@ ${bold("Examples")}
   npx create-apen my-shop --preset mern
   npx create-apen dashboard --preset next-dotnet --yes
   npx create-apen web --type frontend --frontend vue
+  npx create-apen app --type mobile --yes
+  npx create-apen shop --preset expo-express --extras docker,agents,mcp,ai
 `;
 
 export function parseArgs(argv) {
@@ -65,14 +69,15 @@ export function parseArgs(argv) {
     else if (arg === "--frontend") flags.frontend = value();
     else if (arg === "--backend") flags.backend = value();
     else if (arg === "--pm") flags.pm = value();
-    else if (arg === "--extras") flags.extras = value().split(",").filter(Boolean);
+    else if (arg === "--extras") flags.extras = value().split(",").map((x) => x.trim()).filter(Boolean);
     else if (arg.startsWith("-")) throw new Error(`Unknown option ${arg}`);
     else flags.name ??= arg;
   }
   if (flags.preset && !PRESETS.some((x) => x.value === flags.preset)) throw new Error(`Unknown preset "${flags.preset}"`);
-  if (flags.type && !["fullstack", "frontend", "backend"].includes(flags.type)) throw new Error(`Unknown type "${flags.type}"`);
+  if (flags.type && !["fullstack", "frontend", "mobile", "backend"].includes(flags.type)) throw new Error(`Unknown type "${flags.type}"`);
   if (flags.frontend && !FRONTENDS.some((x) => x.value === flags.frontend)) throw new Error(`Unknown frontend "${flags.frontend}"`);
   if (flags.backend && !BACKENDS.some((x) => x.value === flags.backend)) throw new Error(`Unknown backend "${flags.backend}"`);
+  for (const extra of flags.extras ?? []) if (!EXTRAS.some((x) => x.value === extra)) throw new Error(`Unknown extra "${extra}"`);
   if (flags.pm && !["npm", "pnpm", "yarn", "bun"].includes(flags.pm)) throw new Error(`Unknown package manager "${flags.pm}"`);
   return flags;
 }
@@ -83,11 +88,16 @@ export function buildProject(config) {
   const fe = config.frontend;
   const be = config.backend;
   const fullstack = Boolean(fe && be);
+  const mobile = Boolean(fe && isMobile(fe.framework));
   const dotnetVersion = be?.framework === "dotnet" ? commandVersion("dotnet") : null;
   const ctx = {
     project,
     config,
     fullstack,
+    mobile,
+    // Folder of the client app in a full-stack repo: "frontend" (web) or "mobile" (Expo).
+    feDir: mobile ? "mobile" : "frontend",
+    ai: config.extras.includes("ai"),
     packageName: config.packageName,
     title: pascal(config.packageName.split("-").filter(Boolean)).replace(/([a-z0-9])([A-Z])/g, "$1 $2") || "Apen App",
     dbName: snake(config.packageName.split("-").filter(Boolean)) || "app",
@@ -100,21 +110,23 @@ export function buildProject(config) {
       be && label(BACKENDS, be.framework).replace("Node.js + ", "").replace(" Web API (.NET)", "").replace("Python + ", ""),
       be && be.database !== "none" && { mongodb: "MongoDB", postgres: "PostgreSQL", mysql: "MySQL", sqlserver: "SQL Server", sqlite: "SQLite" }[be.database],
       config.extras.includes("docker") && "Docker",
+      config.extras.includes("ai") && "Claude AI",
     ].filter(Boolean),
   };
 
   if (fe) {
-    const fctx = { ...ctx, prefix: fullstack ? "frontend/" : "", fe };
-    ctx.frontendInfo = fe.framework === "vue" ? generateVue(fctx) : generateReact(fctx);
+    const fctx = { ...ctx, prefix: fullstack ? `${ctx.feDir}/` : "", fe };
+    ctx.frontendInfo = mobile ? generateExpo(fctx) : fe.framework === "vue" ? generateVue(fctx) : generateReact(fctx);
   }
   if (be) {
     const bctx = { ...ctx, prefix: fullstack ? "backend/" : "", be };
     ctx.backendInfo =
       be.framework === "express" ? generateExpress(bctx) : be.framework === "dotnet" ? generateDotnet(bctx) : generateFastapi(bctx);
   }
-  if (config.extras.includes("docker")) ctx.dockerInfo = generateDocker(ctx);
+  if (config.extras.includes("docker") && (be || !mobile)) ctx.dockerInfo = generateDocker(ctx);
   generateRoot(ctx);
   generateReadmes(ctx);
+  generateAgentFiles(ctx);
   return ctx;
 }
 
@@ -134,7 +146,7 @@ async function install(ctx, s) {
   const pm = config.pm;
   const jsDirs = [];
   if (ctx.fullstack) jsDirs.push(["root", root]);
-  if (fe) jsDirs.push(["frontend", ctx.fullstack ? path.join(root, "frontend") : root]);
+  if (fe) jsDirs.push([ctx.feDir, ctx.fullstack ? path.join(root, ctx.feDir) : root]);
   if (be?.framework === "express") jsDirs.push(["backend", ctx.fullstack ? path.join(root, "backend") : root]);
 
   if (jsDirs.length) {
@@ -230,7 +242,7 @@ export async function main(argv = process.argv.slice(2)) {
   const pm = config.pm;
   const next = [`cd ${rel}`];
   if (!config.install) {
-    if (ctx.fullstack || config.frontend || config.backend?.framework === "express") next.push(`${pm} install${ctx.fullstack ? "   (root, frontend/ and backend/)" : ""}`);
+    if (ctx.fullstack || config.frontend || config.backend?.framework === "express") next.push(`${pm} install${ctx.fullstack ? `   (root, ${ctx.feDir}/ and backend/)` : ""}`);
   }
   const db = config.backend && !["none", "sqlite"].includes(config.backend.database);
   if (db && config.extras.includes("docker")) next.push("docker compose up -d db");
@@ -240,9 +252,14 @@ export async function main(argv = process.argv.slice(2)) {
   else next.push(".venv/bin/uvicorn app.main:app --reload");
 
   const urls = [
-    config.frontend && `${blue("Frontend")}  http://localhost:${ctx.frontendPort}`,
+    config.frontend &&
+      (ctx.mobile
+        ? `${blue("Mobile")}    scan the QR code with Expo Go, or press i / a / w`
+        : `${blue("Frontend")}  http://localhost:${ctx.frontendPort}`),
     config.backend && `${orange("API")}       http://localhost:${ctx.apiPort}/api`,
   ].filter(Boolean);
-  p.note([...next.map((l) => `${dim("$")} ${l}`), "", ...urls, "", dim("README.md explains the structure and the request flow.")].join("\n"), "Next steps");
+  const keyWhere = config.backend?.framework === "dotnet" ? "as an environment variable" : `in ${ctx.fullstack ? "backend/" : ""}.env`;
+  const aiHint = ctx.ai && config.backend ? [dim(`AI chat: run \`ant auth login\`, or set ANTHROPIC_API_KEY ${keyWhere}.`), ""] : [];
+  p.note([...next.map((l) => `${dim("$")} ${l}`), "", ...urls, "", ...aiHint, dim("README.md explains the structure and the request flow.")].join("\n"), "Next steps");
   p.outro(`${gradient("Happy building!")} ${dim("— Apen Apps")}`);
 }

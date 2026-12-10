@@ -6,7 +6,22 @@ export function writeDataLayer(ctx, L, { serviceName, envFlavor }) {
 
   mod(
     "env",
-    envFlavor === "next"
+    envFlavor === "expo"
+      ? `
+    import Constants from "expo-constants";
+    import { Platform } from "react-native";
+
+    // A phone cannot reach "localhost" on your computer. In development, reuse the host the Expo dev
+    // server runs on (your computer's LAN IP); the Android emulator reaches the host as 10.0.2.2.
+    const devHost = Constants.expoConfig?.hostUri?.split(":")[0] ?? (Platform.OS === "android" ? "10.0.2.2" : "localhost");
+
+    // Public runtime config. Only EXPO_PUBLIC_* variables are inlined into the app bundle.
+    export const env = {
+      apiUrl: process.env.EXPO_PUBLIC_API_URL ?? \`http://\${devHost}:${ctx.apiPort}/api\`,
+      appName: process.env.EXPO_PUBLIC_APP_NAME ?? ${JSON.stringify(ctx.title)},
+    };
+    `
+      : envFlavor === "next"
       ? `
     // Public runtime config. NEXT_PUBLIC_* variables are inlined at build time.
     export const env = {
@@ -91,7 +106,44 @@ export function writeDataLayer(ctx, L, { serviceName, envFlavor }) {
   );
 }
 
+/** Client side of the AI chat feature: types + service. Shared by every frontend. */
+export function writeChatData(ctx, L, { chatService }) {
+  const { project, prefix, fe } = ctx;
+  const mod = (role, code, opts) => project.code(prefix + L.path(role), code, fe.language, opts);
+  mod(
+    "chatTypes",
+    `
+    export type ChatRole = "user" | "assistant";
+
+    export interface ChatMessage {
+      role: ChatRole;
+      content: string;
+    }
+
+    export interface ChatReply {
+      reply: string;
+      model: string;
+    }
+    `,
+    { typesOnly: true }
+  );
+  mod(
+    "chatApi",
+    `
+    import { apiClient } from "${L.import("apiClient")}";
+    import type { ChatMessage, ChatReply } from "${L.import("chatTypes")}";
+
+    // The backend holds the Claude API key and calls the model; the app only sees /api/chat.
+    export const ${chatService} = {
+      send: (messages: ChatMessage[]) => apiClient.post<ChatReply>("/chat", { messages }),
+    };
+    `
+  );
+}
+
 export const ENV_GUIDE = (ctx, flavor) =>
-  flavor === "next"
+  flavor === "expo"
+    ? `EXPO_PUBLIC_APP_NAME=${ctx.title}\n# Leave unset in development: the app calls the API on the computer running the Expo dev server.\n# Set it for builds that run against a deployed API.\n# EXPO_PUBLIC_API_URL=https://api.example.com/api\n`
+    : flavor === "next"
     ? `# Public (inlined into the browser bundle)\nNEXT_PUBLIC_APP_NAME=${ctx.title}\n# Leave empty to use the /api proxy defined in next.config\n# NEXT_PUBLIC_API_URL=\n\n# Server-side: where /api/* is proxied to\nAPI_URL=http://localhost:${ctx.apiPort}\n`
     : `VITE_APP_NAME=${ctx.title}\n# Leave unset to use the /api dev proxy in vite.config\n# VITE_API_URL=http://localhost:${ctx.apiPort}/api\n\n# Dev proxy target\nAPI_URL=http://localhost:${ctx.apiPort}\n`;

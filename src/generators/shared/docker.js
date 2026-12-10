@@ -2,6 +2,7 @@
 import { DB_URLS } from "../backend/express.js";
 import { DOTNET_CONNECTION, SA_PASSWORD } from "../backend/dotnet.js";
 import { PY_DB_URLS } from "../backend/fastapi.js";
+import { CLAUDE_MODEL } from "../../versions.js";
 
 const LOCKFILES = "package.json package-lock.json* pnpm-lock.yaml* yarn.lock* bun.lock* bun.lockb*";
 const INSTALL = {
@@ -44,9 +45,10 @@ const DATABASE_SERVICES = {
 
 export function generateDocker(ctx) {
   const { project, config } = ctx;
-  const fe = config.frontend;
+  // A mobile app is not containerised: it runs on devices, so only the backend and database are.
+  const fe = ctx.mobile ? null : config.frontend;
   const be = config.backend;
-  const fePrefix = ctx.fullstack ? "frontend/" : "";
+  const fePrefix = ctx.fullstack ? `${ctx.feDir}/` : "";
   const bePrefix = ctx.fullstack ? "backend/" : "";
   const install = INSTALL[config.pm] ?? INSTALL.npm;
 
@@ -244,6 +246,8 @@ export function generateDocker(ctx) {
               ...(db && { DATABASE_URL: PY_DB_URLS[db](ctx.dbName, "db") }),
               ...(be.database === "sqlite" && { DATABASE_URL: "sqlite:////data/app.db" }),
             };
+    // Passed through from your shell or the root .env file; never baked into the image.
+    if (ctx.ai) Object.assign(backendEnv, { ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}", ANTHROPIC_MODEL: "${ANTHROPIC_MODEL:-" + CLAUDE_MODEL + "}" });
     yaml.push(
       "  backend:",
       `    build: ${ctx.fullstack ? "./backend" : "."}`,
@@ -263,7 +267,7 @@ export function generateDocker(ctx) {
     yaml.push(
       "  frontend:",
       "    build:",
-      `      context: ${ctx.fullstack ? "./frontend" : "."}`,
+      `      context: ${ctx.fullstack ? `./${ctx.feDir}` : "."}`,
       ...(next && be ? ["      args:", `        API_URL: http://backend:${ctx.apiPort}`] : []),
       "    restart: unless-stopped",
       "    ports:",

@@ -1,7 +1,7 @@
 // Vue 3 (Vite) generator — <script setup> SFCs, composables, optional Pinia + Vue Router.
 import { layout, styler } from "./structure.js";
 import { STYLES, BASE_CSS } from "./styles.js";
-import { writeDataLayer, ENV_GUIDE } from "./core.js";
+import { writeDataLayer, writeChatData, ENV_GUIDE } from "./core.js";
 import { NPM } from "../../versions.js";
 import { pascal } from "../../utils/naming.js";
 
@@ -13,6 +13,7 @@ export function generateVue(ctx) {
   const pinia = fe.state.includes("pinia");
   const router = fe.router;
   const serviceName = feature ? "usersApi" : "userService";
+  const chatService = feature ? "chatApi" : "chatService";
   const cssRules = [];
   const imp = (role) => L.import(role);
   const lang = ts ? ` lang="ts"` : "";
@@ -201,9 +202,105 @@ export function generateVue(ctx) {
       `,
   }));
 
+  if (ctx.ai) {
+    writeChatData(ctx, L, { chatService });
+    mod(
+      "useChat",
+      `
+      import { ref } from "vue";
+      import { ${chatService} } from "${imp("chatApi")}";
+      import type { ChatMessage } from "${imp("chatTypes")}";
+
+      /** Keeps the conversation and sends the whole history to /api/chat on every turn. */
+      export function useChat() {
+        const messages = ref<ChatMessage[]>([]);
+        const isSending = ref(false);
+        const error = ref<Error | null>(null);
+
+        async function send(text: string) {
+          const content = text.trim();
+          if (!content || isSending.value) return;
+          const history: ChatMessage[] = [...messages.value, { role: "user", content }];
+          messages.value = history;
+          isSending.value = true;
+          error.value = null;
+          try {
+            const { reply } = await ${chatService}.send(history);
+            messages.value = [...history, { role: "assistant", content: reply }];
+          } catch (err) {
+            error.value = err instanceof Error ? err : new Error(String(err));
+          } finally {
+            isSending.value = false;
+          }
+        }
+
+        return { messages, isSending, error, send };
+      }
+      `
+    );
+    sfc("chatPanel", "chatPanel", (s) => {
+      const cls = (k) => JSON.stringify(s.vattr(k).slice(7, -1)).replace(/"/g, "'");
+      return {
+        script: `
+          import { ref } from "vue";
+          import AppButton from "${imp("button")}";
+          import { useChat } from "${imp("useChat")}";
+
+          // A minimal chat with Claude. The backend holds the API key; this only calls /api/chat.
+          const { messages, isSending, error, send } = useChat();
+          const draft = ref("");
+
+          function onSubmit() {
+            void send(draft.value);
+            draft.value = "";
+          }
+          `,
+        template: `
+          <section ${s.vattr("root")}>
+            <div ${s.vattr("toolbar")}>
+              <h2 ${s.vattr("title")}>Ask Claude</h2>
+              <span ${s.vattr("hint")}>POST /api/chat</span>
+            </div>
+            <div ${s.vattr("log")}>
+              <p v-if="messages.length === 0" ${s.vattr("empty")}>Say hi. Your message goes to the backend, which calls Claude.</p>
+              <p
+                v-for="(message, index) in messages"
+                :key="index"
+                :class="[${cls("bubble")}, message.role === 'user' ? ${cls("user")} : ${cls("assistant")}]"
+              >
+                {{ message.content }}
+              </p>
+              <p v-if="isSending" :class="[${cls("bubble")}, ${cls("assistant")}]">Thinking…</p>
+            </div>
+            <p v-if="error" ${s.vattr("error")}>{{ error.message }}</p>
+            <form ${s.vattr("form")} @submit.prevent="onSubmit">
+              <input v-model="draft" ${s.vattr("input")} placeholder="Ask anything…" aria-label="Message" />
+              <AppButton type="submit" :disabled="isSending || !draft.trim()">Send</AppButton>
+            </form>
+          </section>
+          `,
+      };
+    });
+    if (feature) {
+      const rel = (role) => `./${L.dir(role).replace(/^features\/chat\//, "")}/${L.base(role)}`;
+      project.code(
+        prefix + L.path("chatIndex"),
+        `
+        // Public API of the chat feature.
+        export { default as ChatPanel } from "${rel("chatPanel")}.vue";
+        export { useChat } from "${rel("useChat")}";
+        export { ${chatService} } from "${rel("chatApi")}";
+        export type { ChatMessage, ChatReply } from "${rel("chatTypes")}";
+        `,
+        fe.language
+      );
+    }
+  }
+
   sfc("homePage", "homePage", (s) => ({
     script: `
       ${feature ? `import { UserList } from "${imp("featureIndex")}";` : `import UserList from "${imp("userList")}";`}
+      ${ctx.ai ? (feature ? `import { ChatPanel } from "${imp("chatIndex")}";` : `import ChatPanel from "${imp("chatPanel")}";`) : ""}
       import { env } from "${imp("env")}";
 
       const stack = ${JSON.stringify(ctx.stack).replace(/","/g, "\", \"")};
@@ -220,7 +317,7 @@ export function generateVue(ctx) {
           <span v-for="item in stack" :key="item" ${s.vattr("chip")}>{{ item }}</span>
         </div>
       </section>
-      <UserList />
+      <UserList />${ctx.ai ? "\n      <ChatPanel />" : ""}
       `,
   }));
 
@@ -429,6 +526,7 @@ export function generateVue(ctx) {
       service: js(L.path("usersApi")),
       client: js(L.path("apiClient")),
     },
+    chatFiles: ctx.ai ? { panel: L.path("chatPanel"), hook: js(L.path("useChat")) } : null,
   };
 }
 

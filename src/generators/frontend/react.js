@@ -2,7 +2,7 @@
 import { layout, styler } from "./structure.js";
 import { STYLES, BASE_CSS } from "./styles.js";
 import { NPM } from "../../versions.js";
-import { writeDataLayer, ENV_GUIDE } from "./core.js";
+import { writeDataLayer, writeChatData, ENV_GUIDE } from "./core.js";
 
 export function generateReact(ctx) {
   const { project, prefix, fe } = ctx;
@@ -17,6 +17,7 @@ export function generateReact(ctx) {
   const router = !next && fe.router;
   const cssRules = [];
   const serviceName = feature ? "usersApi" : "userService";
+  const chatService = feature ? "chatApi" : "chatService";
   const globalCssPath = next ? "src/app/globals.css" : "src/styles/globals.css";
 
   // Writes a component, wiring its styles for the chosen styling mode.
@@ -53,118 +54,10 @@ export function generateReact(ctx) {
 
   writeDataLayer(ctx, L, { serviceName, envFlavor: next ? "next" : "vite" });
 
-  mod(
-    "useUsers",
-    useQuery
-      ? `
-    import { useQuery } from "@tanstack/react-query";
-    import { ${serviceName} } from "${imp("usersApi")}";
-
-    export function useUsers() {
-      const query = useQuery({ queryKey: ["users"], queryFn: ${serviceName}.list });
-      return { users: query.data ?? [], isLoading: query.isLoading, error: query.error, refetch: query.refetch };
-    }
-    `
-      : `
-    import { useCallback, useEffect, useState } from "react";
-    import { ${serviceName} } from "${imp("usersApi")}";
-    import type { User } from "${imp("userTypes")}";
-
-    export function useUsers() {
-      const [users, setUsers] = useState<User[]>([]);
-      const [isLoading, setIsLoading] = useState(true);
-      const [error, setError] = useState<Error | null>(null);
-
-      const refetch = useCallback(async () => {
-        setIsLoading(true);
-        setError(null);
-        try {
-          setUsers(await ${serviceName}.list());
-        } catch (err) {
-          setError(err instanceof Error ? err : new Error(String(err)));
-        } finally {
-          setIsLoading(false);
-        }
-      }, []);
-
-      useEffect(() => {
-        void refetch();
-      }, [refetch]);
-
-      return { users, isLoading, error, refetch };
-    }
-    `
-  );
-  // Hooks are client-only; the directive lets Server Components import the feature's index safely.
-  if (next) {
-    const hookFile = [...project.files.keys()].find((f) => f.startsWith(prefix + L.path("useUsers").replace(/\.ts$/, "")));
-    project.files.set(hookFile, `"use client";\n\n${project.files.get(hookFile)}`);
-  }
-
-  if (useZustand) {
-    mod(
-      "usersStore",
-      `
-      import { create } from "zustand";
-
-      interface UsersState {
-        selectedUserId: string | null;
-        selectUser: (id: string | null) => void;
-      }
-
-      export const useUsersStore = create<UsersState>()((set) => ({
-        selectedUserId: null,
-        selectUser: (id) => set({ selectedUserId: id }),
-      }));
-      `
-    );
-  }
-
-  if (useRedux) {
-    mod(
-      "usersSlice",
-      `
-      import { createSlice } from "@reduxjs/toolkit";
-      import type { PayloadAction } from "@reduxjs/toolkit";
-
-      interface UsersState {
-        selectedUserId: string | null;
-      }
-
-      const initialState: UsersState = { selectedUserId: null };
-
-      export const usersSlice = createSlice({
-        name: "users",
-        initialState,
-        reducers: {
-          selectUser(state, action: PayloadAction<string | null>) {
-            state.selectedUserId = action.payload;
-          },
-        },
-      });
-
-      export const { selectUser } = usersSlice.actions;
-      export default usersSlice.reducer;
-      `
-    );
-    mod(
-      "reduxStore",
-      `
-      import { configureStore } from "@reduxjs/toolkit";
-      import { useDispatch, useSelector } from "react-redux";
-      import usersReducer from "${imp("usersSlice")}";
-
-      // A factory instead of a singleton, so every app instance (and SSR request) gets its own store.
-      export const makeStore = () => configureStore({ reducer: { users: usersReducer } });
-
-      export type AppStore = ReturnType<typeof makeStore>;
-      export type RootState = ReturnType<AppStore["getState"]>;
-      export type AppDispatch = AppStore["dispatch"];
-
-      export const useAppDispatch = useDispatch.withTypes<AppDispatch>();
-      export const useAppSelector = useSelector.withTypes<RootState>();
-      `
-    );
+  writeReactState(ctx, L, { serviceName, useQuery, useZustand, useRedux, next });
+  if (ctx.ai) {
+    writeChatData(ctx, L, { chatService });
+    writeUseChat(ctx, L, { chatService, next });
   }
 
   // ── components ──────────────────────────────────────────
@@ -323,6 +216,79 @@ export function generateReact(ctx) {
     );
   }
 
+  if (ctx.ai) {
+    component(
+      L.path("chatPanel"),
+      "chatPanel",
+      (s) => `
+      import { useState } from "react";
+      import type { FormEvent } from "react";
+      import { Button } from "${imp("button")}";
+      import { cn } from "${imp("utils")}";
+      import { useChat } from "${imp("useChat")}";
+      __STYLES__
+
+      /** A minimal chat with Claude. The backend holds the API key; this only calls /api/chat. */
+      export function ChatPanel() {
+        const { messages, isSending, error, send } = useChat();
+        const [draft, setDraft] = useState("");
+
+        function onSubmit(event: FormEvent<HTMLFormElement>) {
+          event.preventDefault();
+          void send(draft);
+          setDraft("");
+        }
+
+        return (
+          <section ${s.attr("root")}>
+            <div ${s.attr("toolbar")}>
+              <h2 ${s.attr("title")}>Ask Claude</h2>
+              <span ${s.attr("hint")}>POST /api/chat</span>
+            </div>
+            <div ${s.attr("log")}>
+              {messages.length === 0 && <p ${s.attr("empty")}>Say hi. Your message goes to the backend, which calls Claude.</p>}
+              {messages.map((message, index) => (
+                <p key={index} className={cn(${s.expr("bubble")}, message.role === "user" ? ${s.expr("user")} : ${s.expr("assistant")})}>
+                  {message.content}
+                </p>
+              ))}
+              {isSending && <p className={cn(${s.expr("bubble")}, ${s.expr("assistant")})}>Thinking…</p>}
+            </div>
+            {error && <p ${s.attr("error")}>{error.message}</p>}
+            <form ${s.attr("form")} onSubmit={onSubmit}>
+              <input
+                ${s.attr("input")}
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                placeholder="Ask anything…"
+                aria-label="Message"
+              />
+              <Button type="submit" disabled={isSending || !draft.trim()}>
+                Send
+              </Button>
+            </form>
+          </section>
+        );
+      }
+      `,
+      { client: true }
+    );
+    if (feature) {
+      const rel = (role) => `./${L.dir(role).replace(/^features\/chat\//, "")}/${L.base(role)}`;
+      mod(
+        "chatIndex",
+        `
+        // Public API of the chat feature.
+        export { ChatPanel } from "${rel("chatPanel")}";
+        export { useChat } from "${rel("useChat")}";
+        export { ${chatService} } from "${rel("chatApi")}";
+        export type { ChatMessage, ChatReply } from "${rel("chatTypes")}";
+        `
+      );
+    }
+  }
+  const chatImport = ctx.ai ? `import { ChatPanel } from "${feature ? imp("chatIndex") : imp("chatPanel")}";` : "";
+
   const stack = JSON.stringify(ctx.stack);
   const homeBody = (s) => `
       <>
@@ -341,7 +307,7 @@ export function generateReact(ctx) {
             ))}
           </div>
         </section>
-        <UserList />
+        <UserList />${ctx.ai ? "\n        <ChatPanel />" : ""}
       </>`;
 
   const providersFile = hasProviders
@@ -378,6 +344,7 @@ export function generateReact(ctx) {
       "homePage",
       (s) => `
       import { UserList } from "${pub("userList")}";
+      ${chatImport}
       import { env } from "${imp("env")}";
       __STYLES__
 
@@ -443,6 +410,7 @@ export function generateReact(ctx) {
       "homePage",
       (s) => `
       import { UserList } from "${pub("userList")}";
+      ${chatImport}
       import { env } from "${imp("env")}";
       __STYLES__
 
@@ -771,5 +739,168 @@ function describe(ctx, L, { next, router, hasProviders, useZustand, useRedux, gl
       service: js(L.path("usersApi")),
       client: js(L.path("apiClient")),
     },
+    chatFiles: ctx.ai ? { panel: js(L.path("chatPanel")), hook: js(L.path("useChat")) } : null,
   };
+}
+
+/** Data hooks and global stores shared by React (web) and React Native (Expo). */
+export function writeReactState(ctx, L, { serviceName, useQuery, useZustand, useRedux, next = false }) {
+  const { project, prefix, fe } = ctx;
+  const mod = (role, code, opts) => project.code(prefix + L.path(role), code, fe.language, opts);
+  const imp = (role) => L.import(role);
+
+  mod(
+    "useUsers",
+    useQuery
+      ? `
+    import { useQuery } from "@tanstack/react-query";
+    import { ${serviceName} } from "${imp("usersApi")}";
+
+    export function useUsers() {
+      const query = useQuery({ queryKey: ["users"], queryFn: ${serviceName}.list });
+      return { users: query.data ?? [], isLoading: query.isLoading, error: query.error, refetch: query.refetch };
+    }
+    `
+      : `
+    import { useCallback, useEffect, useState } from "react";
+    import { ${serviceName} } from "${imp("usersApi")}";
+    import type { User } from "${imp("userTypes")}";
+
+    export function useUsers() {
+      const [users, setUsers] = useState<User[]>([]);
+      const [isLoading, setIsLoading] = useState(true);
+      const [error, setError] = useState<Error | null>(null);
+
+      const refetch = useCallback(async () => {
+        setIsLoading(true);
+        setError(null);
+        try {
+          setUsers(await ${serviceName}.list());
+        } catch (err) {
+          setError(err instanceof Error ? err : new Error(String(err)));
+        } finally {
+          setIsLoading(false);
+        }
+      }, []);
+
+      useEffect(() => {
+        void refetch();
+      }, [refetch]);
+
+      return { users, isLoading, error, refetch };
+    }
+    `
+  );
+  // Hooks are client-only; the directive lets Server Components import the feature's index safely.
+  if (next) {
+    const hookFile = [...project.files.keys()].find((f) => f.startsWith(prefix + L.path("useUsers").replace(/\.ts$/, "")));
+    project.files.set(hookFile, `"use client";\n\n${project.files.get(hookFile)}`);
+  }
+
+  if (useZustand) {
+    mod(
+      "usersStore",
+      `
+      import { create } from "zustand";
+
+      interface UsersState {
+        selectedUserId: string | null;
+        selectUser: (id: string | null) => void;
+      }
+
+      export const useUsersStore = create<UsersState>()((set) => ({
+        selectedUserId: null,
+        selectUser: (id) => set({ selectedUserId: id }),
+      }));
+      `
+    );
+  }
+
+  if (useRedux) {
+    mod(
+      "usersSlice",
+      `
+      import { createSlice } from "@reduxjs/toolkit";
+      import type { PayloadAction } from "@reduxjs/toolkit";
+
+      interface UsersState {
+        selectedUserId: string | null;
+      }
+
+      const initialState: UsersState = { selectedUserId: null };
+
+      export const usersSlice = createSlice({
+        name: "users",
+        initialState,
+        reducers: {
+          selectUser(state, action: PayloadAction<string | null>) {
+            state.selectedUserId = action.payload;
+          },
+        },
+      });
+
+      export const { selectUser } = usersSlice.actions;
+      export default usersSlice.reducer;
+      `
+    );
+    mod(
+      "reduxStore",
+      `
+      import { configureStore } from "@reduxjs/toolkit";
+      import { useDispatch, useSelector } from "react-redux";
+      import usersReducer from "${imp("usersSlice")}";
+
+      // A factory instead of a singleton, so every app instance (and SSR request) gets its own store.
+      export const makeStore = () => configureStore({ reducer: { users: usersReducer } });
+
+      export type AppStore = ReturnType<typeof makeStore>;
+      export type RootState = ReturnType<AppStore["getState"]>;
+      export type AppDispatch = AppStore["dispatch"];
+
+      export const useAppDispatch = useDispatch.withTypes<AppDispatch>();
+      export const useAppSelector = useSelector.withTypes<RootState>();
+      `
+    );
+  }
+}
+
+/** useChat(): conversation state for the AI chat feature. */
+export function writeUseChat(ctx, L, { chatService, next = false }) {
+  const { project, prefix, fe } = ctx;
+  project.code(
+    prefix + L.path("useChat"),
+    `
+    ${next ? '"use client";\n' : ""}
+    import { useState } from "react";
+    import { ${chatService} } from "${L.import("chatApi")}";
+    import type { ChatMessage } from "${L.import("chatTypes")}";
+
+    /** Keeps the conversation and sends the whole history to /api/chat on every turn. */
+    export function useChat() {
+      const [messages, setMessages] = useState<ChatMessage[]>([]);
+      const [isSending, setIsSending] = useState(false);
+      const [error, setError] = useState<Error | null>(null);
+
+      async function send(text: string) {
+        const content = text.trim();
+        if (!content || isSending) return;
+        const history: ChatMessage[] = [...messages, { role: "user", content }];
+        setMessages(history);
+        setIsSending(true);
+        setError(null);
+        try {
+          const { reply } = await ${chatService}.send(history);
+          setMessages([...history, { role: "assistant", content: reply }]);
+        } catch (err) {
+          setError(err instanceof Error ? err : new Error(String(err)));
+        } finally {
+          setIsSending(false);
+        }
+      }
+
+      return { messages, isSending, error, send, reset: () => setMessages([]) };
+    }
+    `,
+    fe.language
+  );
 }

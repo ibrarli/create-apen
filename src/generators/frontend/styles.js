@@ -69,6 +69,29 @@ export const STYLES = {
       css: "border: 1px solid #e5e5e5;\nborder-radius: 999px;\nbackground: #fff;\npadding: 0.25rem 0.75rem;\nfont-size: 0.75rem;\nfont-weight: 500;",
     },
   },
+  chatPanel: {
+    root: {
+      tw: "mt-12 space-y-4 rounded-2xl border border-neutral-200 bg-white p-6 shadow-sm",
+      css: "margin-top: 3rem;\ndisplay: grid;\ngap: 1rem;\nborder: 1px solid #e5e5e5;\nborder-radius: 1rem;\nbackground: #fff;\npadding: 1.5rem;",
+    },
+    toolbar: { tw: "flex items-center justify-between", css: "display: flex;\nalign-items: center;\njustify-content: space-between;" },
+    title: { tw: "text-lg font-semibold", css: "margin: 0;\nfont-size: 1.125rem;\nfont-weight: 600;" },
+    hint: { tw: "font-mono text-xs text-neutral-500", css: "font-family: ui-monospace, monospace;\nfont-size: 0.75rem;\ncolor: #737373;" },
+    log: { tw: "flex max-h-96 flex-col gap-2 overflow-y-auto", css: "display: flex;\nflex-direction: column;\ngap: 0.5rem;\nmax-height: 24rem;\noverflow-y: auto;" },
+    empty: { tw: "text-sm text-neutral-500", css: "margin: 0;\nfont-size: 0.875rem;\ncolor: #737373;" },
+    bubble: {
+      tw: "max-w-[80%] whitespace-pre-wrap rounded-2xl px-4 py-2 text-sm",
+      css: "margin: 0;\nmax-width: 80%;\nwhite-space: pre-wrap;\nborder-radius: 1rem;\npadding: 0.5rem 1rem;\nfont-size: 0.875rem;",
+    },
+    user: { tw: "self-end bg-[#00aeef] text-white", css: "align-self: flex-end;\nbackground: #00aeef;\ncolor: #fff;" },
+    assistant: { tw: "self-start bg-neutral-100 text-neutral-900", css: "align-self: flex-start;\nbackground: #f5f5f5;\ncolor: #171717;" },
+    error: { tw: "text-sm text-red-700", css: "margin: 0;\nfont-size: 0.875rem;\ncolor: #b91c1c;" },
+    form: { tw: "flex gap-2", css: "display: flex;\ngap: 0.5rem;" },
+    input: {
+      tw: "flex-1 rounded-xl border border-neutral-300 px-4 py-2 text-sm outline-none focus:border-[#00aeef]",
+      css: "flex: 1;\nborder: 1px solid #d4d4d4;\nborder-radius: 0.75rem;\npadding: 0.5rem 1rem;\nfont: inherit;\nfont-size: 0.875rem;",
+    },
+  },
   notFoundPage: {
     root: { tw: "space-y-4 py-24 text-center", css: "display: grid;\ngap: 1rem;\npadding: 6rem 0;\ntext-align: center;\njustify-items: center;" },
     code: { tw: "text-6xl font-extrabold text-[#00aeef]", css: "margin: 0;\nfont-size: 3.75rem;\nfont-weight: 800;\ncolor: #00aeef;" },

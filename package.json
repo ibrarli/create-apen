@@ -1,7 +1,7 @@
 {
   "name": "create-apen",
   "version": "0.1.0",
-  "description": "Scaffold production-ready MERN, PERN, Next.js + .NET, Vue + FastAPI and more — with your folder structure, naming conventions, Docker and docs. By Apen Apps.",
+  "description": "Scaffold production-ready MERN, PERN, Next.js + .NET, Vue + FastAPI, React Native (Expo) mobile apps and more — with your folder structure, naming conventions, Docker, docs and AI agent setup. By Apen Apps.",
   "type": "module",
   "bin": {
     "create-apen": "bin/index.js"
@@ -30,7 +30,14 @@
     "vue",
     "react",
     "docker",
-    "apen"
+    "apen",
+    "react-native",
+    "expo",
+    "mobile",
+    "ai",
+    "claude",
+    "agents",
+    "mcp"
   ],
   "author": "Apen Apps (https://www.apenapps.com)",
   "license": "MIT",

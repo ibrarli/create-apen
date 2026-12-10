@@ -16,6 +16,11 @@ const ROLES = {
     usersStore: ["features/users/store", ["use", "users", "store"], "module"],
     usersSlice: ["features/users/store", ["users", "slice"], "module"],
     featureIndex: ["features/users", ["index"], "module"],
+    chatPanel: ["features/chat/components", ["chat", "panel"], "component"],
+    useChat: ["features/chat/hooks", ["use", "chat"], "module"],
+    chatApi: ["features/chat/api", ["chat", "api"], "module"],
+    chatTypes: ["features/chat/types", ["chat"], "module"],
+    chatIndex: ["features/chat", ["index"], "module"],
     reduxStore: ["app/store", ["index"], "module"],
     apiClient: ["shared/lib", ["api", "client"], "module"],
     utils: ["shared/lib", ["utils"], "module"],
@@ -41,6 +46,10 @@ const ROLES = {
     apiClient: ["lib", ["api", "client"], "module"],
     utils: ["lib", ["utils"], "module"],
     env: ["config", ["env"], "module"],
+    chatPanel: ["components/chat", ["chat", "panel"], "component"],
+    useChat: ["hooks", ["use", "chat"], "module"],
+    chatApi: ["services", ["chat", "service"], "module"],
+    chatTypes: ["types", ["chat"], "module"],
     homePage: ["pages", ["home", "page"], "component"],
     notFoundPage: ["pages", ["not", "found", "page"], "component"],
     app: ["", ["app"], "component"],
@@ -64,6 +73,10 @@ const ROLES = {
     apiClient: ["lib", ["api", "client"], "module"],
     utils: ["lib", ["utils"], "module"],
     env: ["config", ["env"], "module"],
+    chatPanel: ["components/organisms", ["chat", "panel"], "component"],
+    useChat: ["hooks", ["use", "chat"], "module"],
+    chatApi: ["services", ["chat", "service"], "module"],
+    chatTypes: ["types", ["chat"], "module"],
     app: ["", ["app"], "component"],
     router: ["", ["router"], "jsx-module"],
     providers: ["", ["providers"], "component"],
@@ -76,6 +89,14 @@ const VUE_DIRS = [
   [/(^|\/)store$/, "$1stores"],
   [/^pages$/, "views"],
   [/^components\/pages$/, "views"],
+];
+
+// Expo: Expo Router owns src/app/ (every file there is a route), so app-level modules move to
+// core/, and pages are called screens.
+const EXPO_DIRS = [
+  [/^app(\/|$)/, "core$1"],
+  [/^pages$/, "screens"],
+  [/^components\/pages$/, "components/screens"],
 ];
 
 /**
@@ -91,6 +112,11 @@ export function layout({ framework, structure, naming, language }) {
     if (framework === "vue") for (const [re, to] of VUE_DIRS) dir = dir.replace(re, to);
     if (framework === "vue" && role === "homePage") words = ["home", "view"];
     if (framework === "vue" && role === "notFoundPage") words = ["not", "found", "view"];
+    if (framework === "expo") {
+      for (const [re, to] of EXPO_DIRS) dir = dir.replace(re, to);
+      if (role === "homePage") words = ["home", "screen"];
+      if (role === "notFoundPage") words = ["not", "found", "screen"];
+    }
     const base = words[0] === "index" ? "index" : fileName(words, kind === "jsx-module" ? "module" : kind, naming);
     let ext;
     if (kind === "component" || kind === "jsx-module") ext = framework === "vue" ? ".vue" : ts ? ".tsx" : ".jsx";

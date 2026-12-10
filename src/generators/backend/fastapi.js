@@ -1,5 +1,6 @@
 // Python + FastAPI generator: layered or modular.
-import { PYTHON } from "../../versions.js";
+import { PYTHON, CLAUDE_MODEL } from "../../versions.js";
+import { ANTHROPIC_ENV } from "./express.js";
 
 export const PY_DB_URLS = {
   postgres: (db, host = "localhost") => `postgresql+psycopg://postgres:postgres@${host}:5432/${db}`,
@@ -25,6 +26,7 @@ export function generateFastapi(ctx) {
         repository: "app.modules.users.repository",
         service: "app.modules.users.service",
         router: "app.modules.users.router",
+        ...(ctx.ai && { chatSchemas: "app.modules.chat.schemas", chatService: "app.modules.chat.service", chatRouter: "app.modules.chat.router" }),
       }
     : {
         config: "app.core.config",
@@ -35,6 +37,7 @@ export function generateFastapi(ctx) {
         repository: "app.repositories.user_repository",
         service: "app.services.user_service",
         router: "app.api.routes.users",
+        ...(ctx.ai && { chatSchemas: "app.schemas.chat", chatService: "app.services.chat_service", chatRouter: "app.api.routes.chat" }),
       };
   const file = (mod) => mod.replace(/\./g, "/") + ".py";
 
@@ -50,7 +53,7 @@ export function generateFastapi(ctx) {
   py(
     file(M.config),
     `
-    from pydantic_settings import BaseSettings, SettingsConfigDict
+    ${ctx.ai ? "from typing import Optional\n\n" : ""}from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
     class Settings(BaseSettings):
@@ -62,6 +65,13 @@ export function generateFastapi(ctx) {
         environment: str = "development"
         client_url: str = "http://localhost:${ctx.frontendPort}"
         ${sql ? `database_url: str = "${PY_DB_URLS[db](ctx.dbName)}"` : ""}
+        ${
+          ctx.ai
+            ? `# Claude: leave the key unset to use the profile saved by \`ant auth login\`.
+        anthropic_api_key: Optional[str] = None
+        anthropic_model: str = "${CLAUDE_MODEL}"`
+            : ""
+        }
 
 
     settings = Settings()
@@ -347,11 +357,12 @@ export function generateFastapi(ctx) {
       `
       from fastapi import APIRouter
 
-      from app.api.routes import users
+      from app.api.routes import ${ctx.ai ? "chat, users" : "users"}
 
       # Every feature router is mounted here, under /api.
       api_router = APIRouter()
       api_router.include_router(users.router)
+      ${ctx.ai ? "api_router.include_router(chat.router)" : ""}
 
 
       @api_router.get("/health", tags=["health"])
@@ -372,7 +383,7 @@ export function generateFastapi(ctx) {
 
     from ${M.config} import settings
     from ${M.errors} import register_error_handlers
-    ${sql ? `from ${M.database} import init_db\n` : ""}${modular ? `from ${M.router} import router as users_router` : "from app.api.router import api_router"}
+    ${sql ? `from ${M.database} import init_db\n` : ""}${modular ? `${ctx.ai ? `from ${M.chatRouter} import router as chat_router\n` : ""}from ${M.router} import router as users_router` : "from app.api.router import api_router"}
 
     logging.basicConfig(level=logging.INFO)
 
@@ -397,7 +408,7 @@ export function generateFastapi(ctx) {
         ? `
     # Every module router is mounted here, under /api.
     api_router = APIRouter(prefix="/api")
-    api_router.include_router(users_router)
+    api_router.include_router(users_router)${ctx.ai ? "\n    api_router.include_router(chat_router)" : ""}
 
 
     @api_router.get("/health", tags=["health"])
@@ -411,9 +422,12 @@ export function generateFastapi(ctx) {
     `
   );
 
+  if (ctx.ai) writeChat(ctx, { py, M, file });
+
   const requirements = [
     PYTHON.fastapi,
     PYTHON.pydanticSettings,
+    ctx.ai && PYTHON.anthropic,
     sql && PYTHON.sqlalchemy,
     db === "postgres" && PYTHON.psycopg,
     db === "mysql" && PYTHON.pymysql,
@@ -425,6 +439,7 @@ export function generateFastapi(ctx) {
       "ENVIRONMENT=development",
       `CLIENT_URL=http://localhost:${ctx.frontendPort}`,
       sql && `DATABASE_URL=${PY_DB_URLS[db](ctx.dbName)}`,
+      ctx.ai && ANTHROPIC_ENV,
     ]
       .filter(Boolean)
       .join("\n");
@@ -433,6 +448,7 @@ export function generateFastapi(ctx) {
   }
 
   return {
+    chatFile: ctx.ai ? file(M.chatService) : null,
     flowFiles: [
       ["Router", file(M.router)],
       ["Service", file(M.service)],
@@ -442,12 +458,13 @@ export function generateFastapi(ctx) {
     folders: modular
       ? [
           ["app/modules/users/", "The users module: `router`, `service`, `repository`, `models`, `schemas`."],
+          ...(ctx.ai ? [["app/modules/chat/", "The chat module: `POST /api/chat` → `schemas` → `service` → Claude API."]] : []),
           ["app/core/", "Settings, database engine/session, error handling."],
           ["app/main.py", "App factory: CORS, error handlers, routers under `/api`."],
         ]
       : [
           ["app/api/", "Routers (HTTP layer). `router.py` mounts everything under `/api`."],
-          ["app/services/", "Business rules."],
+          ["app/services/", ctx.ai ? "Business rules; `chat_service.py` calls Claude." : "Business rules."],
           ["app/repositories/", "Data access only."],
           ["app/models/", sql ? "SQLAlchemy ORM models." : "Domain models."],
           ["app/schemas/", "Pydantic request/response schemas."],
@@ -455,4 +472,122 @@ export function generateFastapi(ctx) {
           ["app/core/", "Settings and error handling."],
         ],
   };
+}
+
+// The AI chat feature: POST /api/chat → validate → Claude. Same contract as the other backends.
+function writeChat(ctx, { py, M, file }) {
+  py(
+    file(M.chatSchemas),
+    `
+    from typing import List, Literal
+
+    from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+    class ChatMessage(BaseModel):
+        model_config = ConfigDict(str_strip_whitespace=True)
+
+        role: Literal["user", "assistant"]
+        content: str = Field(min_length=1, max_length=8000)
+
+
+    class ChatRequest(BaseModel):
+        """The client sends the whole conversation each turn; the API itself is stateless."""
+
+        messages: List[ChatMessage] = Field(min_length=1, max_length=50)
+
+        @field_validator("messages")
+        @classmethod
+        def last_message_from_user(cls, messages: List[ChatMessage]) -> List[ChatMessage]:
+            if messages[-1].role != "user":
+                raise ValueError("The last message must come from the user")
+            return messages
+
+
+    class ChatReply(BaseModel):
+        reply: str
+        model: str
+
+
+    class ChatResponse(BaseModel):
+        data: ChatReply
+    `
+  );
+  py(
+    file(M.chatService),
+    `
+    from typing import List
+
+    import anthropic
+
+    from ${M.config} import settings
+    from ${M.errors} import AppError
+    from ${M.chatSchemas} import ChatMessage, ChatReply
+
+    SYSTEM_PROMPT = ${JSON.stringify(`You are the assistant inside ${ctx.title}. Answer clearly and briefly. Use plain text unless the user asks for code.`)}
+    NO_CREDENTIALS = "Claude credentials are missing or invalid. Run \`ant auth login\` or set ANTHROPIC_API_KEY, then restart the API."
+
+    # Uses ANTHROPIC_API_KEY (from .env or the environment), or the profile saved by \`ant auth login\`.
+    # The key never leaves the server.
+    client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key or None)
+
+
+    class ChatService:
+        """Sends the conversation to Claude and returns its reply."""
+
+        async def reply(self, messages: List[ChatMessage]) -> ChatReply:
+            try:
+                response = await client.beta.messages.create(
+                    model=settings.anthropic_model,
+                    max_tokens=16000,
+                    # Chat replies rarely need deep reasoning; raise effort for harder tasks.
+                    output_config={"effort": "low"},
+                    # If a safety classifier declines, a fallback model answers within the same call.
+                    betas=["server-side-fallback-2026-07-01"],
+                    fallbacks="default",
+                    system=SYSTEM_PROMPT,
+                    messages=[message.model_dump() for message in messages],
+                )
+            except (anthropic.CredentialsError, anthropic.AuthenticationError) as exc:
+                raise AppError(503, NO_CREDENTIALS) from exc
+            except TypeError as exc:
+                # The SDK raises this before sending when it finds no key, token or saved profile.
+                if "authentication method" not in str(exc):
+                    raise
+                raise AppError(503, NO_CREDENTIALS) from exc
+            except anthropic.RateLimitError as exc:
+                raise AppError(429, "Claude is rate limited. Try again in a moment.") from exc
+            except anthropic.BadRequestError as exc:
+                raise AppError(400, exc.message) from exc
+            except anthropic.APIConnectionError as exc:
+                raise AppError(502, "Could not reach the Claude API.") from exc
+            except anthropic.APIStatusError as exc:
+                raise AppError(502, f"Claude API error: {exc.message}") from exc
+
+            if response.stop_reason == "refusal":
+                raise AppError(422, "Claude declined to answer this request.")
+            reply = "".join(block.text for block in response.content if block.type == "text")
+            return ChatReply(reply=reply, model=response.model)
+    `
+  );
+  py(
+    file(M.chatRouter),
+    `
+    from fastapi import APIRouter, Depends
+
+    from ${M.chatSchemas} import ChatRequest, ChatResponse
+    from ${M.chatService} import ChatService
+
+    router = APIRouter(prefix="/chat", tags=["chat"])
+
+
+    def get_chat_service() -> ChatService:
+        return ChatService()
+
+
+    @router.post("", response_model=ChatResponse)
+    async def send_message(payload: ChatRequest, service: ChatService = Depends(get_chat_service)):
+        return {"data": await service.reply(payload.messages)}
+    `
+  );
 }

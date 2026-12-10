@@ -25,7 +25,12 @@ export class Project {
     if (language === "ts") return this.add(rel, source);
     if (typesOnly) return null;
     const isJsx = rel.endsWith(".tsx");
-    const js = transform(dedent(source), {
+    // sucrase blanks TS-only class syntax but keeps its spacing, so drop it first.
+    const ts = dedent(source)
+      .replace(/^(\s*)(?:(?:private|protected|public)\s+)?readonly\s+(?=[\w#])/gm, "$1")
+      .replace(/^(\s*)(?:private|protected|public)\s+(?=[\w#])/gm, "$1")
+      .replace(/(class \w+(?: extends [\w.]+)?) implements [\w.<>, ]+? \{/g, "$1 {");
+    const js = transform(ts, {
       transforms: isJsx ? ["typescript", "jsx"] : ["typescript"],
       jsxRuntime: "preserve",
       disableESTransforms: true,

@@ -12,6 +12,8 @@ import {
 } from "../../catalog.js";
 import { runScript } from "../../utils/exec.js";
 import { devBackend } from "./root.js";
+import { CLAUDE_MODEL } from "../../versions.js";
+import { mcpServers } from "./agents.js";
 
 const DB_LABEL = { mongodb: "MongoDB", postgres: "PostgreSQL", mysql: "MySQL", sqlserver: "SQL Server", sqlite: "SQLite", none: "None (in-memory)" };
 
@@ -20,12 +22,12 @@ export function generateReadmes(ctx) {
   // Placeholders first, so the READMEs show up in the folder tree.
   project.add("README.md", "");
   if (ctx.fullstack) {
-    project.add("frontend/README.md", "");
+    project.add(`${ctx.feDir}/README.md`, "");
     project.add("backend/README.md", "");
   }
 
   if (ctx.fullstack) {
-    project.add("frontend/README.md", appReadme(ctx, "frontend"));
+    project.add(`${ctx.feDir}/README.md`, appReadme(ctx, "frontend"));
     project.add("backend/README.md", appReadme(ctx, "backend"));
   }
   project.add("README.md", rootReadme(ctx));
@@ -58,14 +60,16 @@ ${ctx.packageName}/
 ${ctx.project.tree("", { maxDepth: ctx.fullstack ? 5 : 6 })}
 \`\`\``);
 
-  if (fe) parts.push(folderTable(ctx, "frontend", ctx.fullstack ? "### Frontend folders" : "### Folders"));
+  if (fe) parts.push(folderTable(ctx, "frontend", ctx.fullstack ? (ctx.mobile ? "### Mobile app folders" : "### Frontend folders") : "### Folders"));
   if (be) parts.push(folderTable(ctx, "backend", ctx.fullstack ? "### Backend folders" : "### Folders"));
 
   parts.push(flowSection(ctx));
+  if (ctx.ai) parts.push(aiSection(ctx));
   parts.push(conventions(ctx));
   parts.push(addFeature(ctx));
   parts.push(scriptsSection(ctx));
   if (config.extras.includes("env")) parts.push(envSection(ctx));
+  if (config.extras.includes("agents") || config.extras.includes("mcp")) parts.push(aiToolingSection(ctx));
 
   parts.push(`---
 
@@ -78,12 +82,15 @@ function appReadme(ctx, side) {
   const parts = [];
   if (side === "frontend") {
     const fe = config.frontend;
-    parts.push(`# ${ctx.title} — Frontend
+    parts.push(`# ${ctx.title} — ${ctx.mobile ? "Mobile app" : "Frontend"}
 
-${label(FRONTENDS, fe.framework)} · ${fe.language === "ts" ? "TypeScript" : "JavaScript"} · ${label(STYLING, fe.styling)}
+${label(FRONTENDS, fe.framework)} · ${fe.language === "ts" ? "TypeScript" : "JavaScript"} · ${stylingLabel(fe)}
 
 See the [root README](../README.md) for the full-stack overview and request flow.`);
-    parts.push(`## Run
+    if (ctx.mobile) parts.push(`## Run
+
+${mobileRun(ctx)}`);
+    else parts.push(`## Run
 
 \`\`\`bash
 ${config.pm} install
@@ -95,8 +102,8 @@ ${runScript(config.pm, "build")}   # production build
     parts.push(`## Structure
 
 \`\`\`text
-frontend/
-${ctx.project.tree("frontend/", { maxDepth: 6 })}
+${ctx.feDir}/
+${ctx.project.tree(`${ctx.feDir}/`, { maxDepth: 6 })}
 \`\`\``);
     parts.push(folderTable(ctx, "frontend", "### Folders"));
     parts.push(frontendConventions(ctx));
@@ -122,16 +129,17 @@ ${ctx.project.tree("backend/", { maxDepth: 6 })}
   return parts.join("\n\n") + "\n";
 }
 
-function stackRows(ctx) {
+export function stackRows(ctx) {
   const { frontend: fe, backend: be, extras } = ctx.config;
   const rows = [];
   if (fe) {
-    rows.push(["Frontend", `${label(FRONTENDS, fe.framework)} (${fe.language === "ts" ? "TypeScript" : "JavaScript"})`]);
-    rows.push(["Styling", label(STYLING, fe.styling)]);
+    rows.push([ctx.mobile ? "Mobile app" : "Frontend", `${label(FRONTENDS, fe.framework)} (${fe.language === "ts" ? "TypeScript" : "JavaScript"})`]);
+    rows.push(["Styling", stylingLabel(fe)]);
     const state = fe.state.map((s) => (s === "pinia" ? "Pinia" : label(REACT_STATE, s)));
     if (state.length) rows.push(["State / data", state.join(", ")]);
-    if (fe.framework !== "next") rows.push(["Routing", fe.router ? (fe.framework === "vue" ? "Vue Router" : "React Router") : "—"]);
-    rows.push(["Frontend structure", label(FRONTEND_STRUCTURES, fe.structure)]);
+    if (fe.framework === "expo") rows.push(["Routing", "Expo Router (file-based, `src/app/`)"]);
+    else if (fe.framework !== "next") rows.push(["Routing", fe.router ? (fe.framework === "vue" ? "Vue Router" : "React Router") : "—"]);
+    rows.push([ctx.mobile ? "App structure" : "Frontend structure", label(FRONTEND_STRUCTURES, fe.structure)]);
     rows.push(["File naming", label(NAMING, fe.naming)]);
   }
   if (be) {
@@ -139,7 +147,14 @@ function stackRows(ctx) {
     rows.push(["Database", `${DB_LABEL[be.database]}${dbHint(be)}`]);
     rows.push(["Backend architecture", label(BACKEND_ARCHITECTURES[be.framework], be.architecture)]);
   }
-  const extra = [extras.includes("docker") && "Docker Compose", extras.includes("prettier") && "Prettier", extras.includes("ci") && "GitHub Actions"].filter(Boolean);
+  if (extras.includes("ai")) rows.push(["AI", `Claude API (\`${CLAUDE_MODEL}\`) behind \`POST /api/chat\``]);
+  const extra = [
+    extras.includes("docker") && (be || !ctx.mobile) && "Docker Compose",
+    extras.includes("prettier") && "Prettier",
+    extras.includes("ci") && "GitHub Actions",
+    extras.includes("agents") && "AGENTS.md / CLAUDE.md",
+    extras.includes("mcp") && "MCP servers (`.mcp.json`)",
+  ].filter(Boolean);
   if (extra.length) rows.push(["Tooling", extra.join(", ")]);
   return rows;
 }
@@ -153,9 +168,11 @@ function prerequisites(ctx) {
   const { frontend: fe, backend: be, extras } = ctx.config;
   const list = [];
   if (fe || be?.framework === "express" || ctx.fullstack) list.push("[Node.js](https://nodejs.org) 20+");
+  if (ctx.mobile) list.push("[Expo Go](https://expo.dev/go) on your phone, or an iOS Simulator / Android emulator");
+  if (ctx.ai && be) list.push("Claude API access: run `ant auth login` (browser sign-in), or use an API key from the [Claude Console](https://platform.claude.com)");
   if (be?.framework === "dotnet") list.push(`[.NET SDK](https://dotnet.microsoft.com/download) ${ctx.dotnetMajor}`);
   if (be?.framework === "fastapi") list.push("[Python](https://www.python.org) 3.10+");
-  if (extras.includes("docker")) list.push("[Docker](https://docs.docker.com/get-docker/) (optional, for the database and containers)");
+  if (extras.includes("docker") && ctx.dockerInfo) list.push("[Docker](https://docs.docker.com/get-docker/) (optional, for the database and containers)");
   else if (be && !["none", "sqlite"].includes(be.database)) list.push(`A running ${DB_LABEL[be.database]} server`);
   return list.map((l) => `- ${l}`).join("\n");
 }
@@ -191,7 +208,7 @@ function quickStart(ctx) {
   const fe = config.frontend;
   const be = config.backend;
   const pm = config.pm;
-  const docker = config.extras.includes("docker");
+  const docker = config.extras.includes("docker") && Boolean(ctx.dockerInfo);
   const db = be && !["none", "sqlite"].includes(be.database);
   const out = [`## Getting started
 
@@ -219,7 +236,7 @@ ${prerequisites(ctx)}`];
 
 \`\`\`bash
 ${pm} install
-cd frontend && ${pm} install && cd ..
+cd ${ctx.feDir} && ${pm} install && cd ..
 ${be.framework === "express" ? `cd backend && ${pm} install && cd ..\n` : ""}\`\`\`
 
 ${backendSetup}**${n + 1}. Run everything**
@@ -232,11 +249,13 @@ This starts both apps with [concurrently](https://github.com/open-cli-tools/conc
 
 | App | URL |
 | --- | --- |
-| Frontend | http://localhost:${ctx.frontendPort} |
+${ctx.mobile ? "| Mobile | Scan the QR code in the terminal with Expo Go, or press `i` (iOS), `a` (Android), `w` (web) |" : `| Frontend | http://localhost:${ctx.frontendPort} |`}
 | API | http://localhost:${ctx.apiPort}/api |
 | Health check | http://localhost:${ctx.apiPort}/api/health |
 
-Prefer separate terminals? Run \`${runScript(pm, "dev:frontend")}\` and \`${runScript(pm, "dev:backend")}\`.`);
+Prefer separate terminals? Run \`${runScript(pm, `dev:${ctx.feDir}`)}\` and \`${runScript(pm, "dev:backend")}\`.${ctx.mobile ? `\n\n${MOBILE_NETWORK_NOTE(ctx)}` : ""}`);
+  } else if (fe && ctx.mobile) {
+    steps.push(`**${n}. Install & run**\n\n${mobileRun(ctx)}`);
   } else if (fe) {
     steps.push(`**${n}. Install & run**
 
@@ -273,14 +292,14 @@ Stop with \`docker compose down\` (add \`-v\` to also delete the database volume
 
 function folderTable(ctx, side, heading) {
   const info = side === "frontend" ? ctx.frontendInfo : ctx.backendInfo;
-  const pre = ctx.fullstack ? `${side}/` : "";
+  const pre = ctx.fullstack ? `${side === "frontend" ? ctx.feDir : side}/` : "";
   const rows = info.folders.map(([dir, text]) => `| \`${pre}${dir}\` | ${text} |`);
   return `${heading}\n\n| Path | Purpose |\n| --- | --- |\n${rows.join("\n")}`;
 }
 
 function flowSection(ctx) {
   const { frontend: fe, backend: be } = ctx.config;
-  const fpre = ctx.fullstack ? "frontend/" : "";
+  const fpre = ctx.fullstack ? `${ctx.feDir}/` : "";
   const bpre = ctx.fullstack ? "backend/" : "";
   const lines = ["## How a request flows", ""];
   const dbName = be ? DB_LABEL[be.database] : null;
@@ -299,7 +318,7 @@ function flowSection(ctx) {
       "    participant S as Service",
       "    participant A as apiClient",
       ...(be ? ["    participant R as API route", "    participant B as Backend logic", `    participant D as ${dbName === "None (in-memory)" ? "In-memory store" : dbName}`] : ["    participant R as Your API"]),
-      `    C->>H: use${fe.framework === "vue" ? "" : ""}Users()`,
+      "    C->>H: useUsers()",
       "    H->>S: list()",
       "    S->>A: GET /users",
       "    A->>R: fetch /api/users",
@@ -323,7 +342,9 @@ function flowSection(ctx) {
       `2. **${hookWord === "hook" ? "Hook" : "Composable"}** — \`${fpre}${f.hook}\` owns loading/error state${fe.state?.includes("query") ? " via TanStack Query (cached under the `users` key)" : ""}.`,
       `3. **Service** — \`${fpre}${f.service}\` maps one backend resource to functions (\`list\`, \`create\`).`,
       `4. **API client** — \`${fpre}${f.client}\` is the single \`fetch\` wrapper: base URL, JSON headers, unwraps \`{ data }\`, throws \`ApiError\` on \`{ error }\`.`,
-      `5. **Proxy** — in development \`/api\` is forwarded to the backend by ${fe.framework === "next" ? "Next.js rewrites" : "the Vite dev server"}${ctx.config.extras.includes("docker") && fe.framework !== "next" ? "; in Docker by nginx" : ""}, so there are no CORS issues in the browser.`,
+      ctx.mobile
+        ? `5. **Base URL** — the app calls the API directly at \`env.apiUrl\`: in development the computer running the Expo dev server, in builds \`EXPO_PUBLIC_API_URL\`. Native apps are not subject to CORS.`
+        : `5. **Proxy** — in development \`/api\` is forwarded to the backend by ${fe.framework === "next" ? "Next.js rewrites" : "the Vite dev server"}${ctx.config.extras.includes("docker") && fe.framework !== "next" ? "; in Docker by nginx" : ""}, so there are no CORS issues in the browser.`,
       ""
     );
   }
@@ -345,7 +366,7 @@ function flowSection(ctx) {
   return lines.join("\n");
 }
 
-function frontendConventions(ctx) {
+export function frontendConventions(ctx) {
   const fe = ctx.config.frontend;
   const structure = FRONTEND_STRUCTURES.find((s) => s.value === fe.structure);
   const naming =
@@ -356,7 +377,7 @@ function frontendConventions(ctx) {
 
 - **Structure — ${structure.label}.** ${structure.description}
 - **Naming.** ${naming.replace(/\.tsx/g, fe.framework === "vue" ? ".vue" : fe.language === "ts" ? ".tsx" : ".jsx").replace(/\.ts\b/g, fe.language === "ts" ? ".ts" : ".js")}
-- **Imports** use the \`@/\` alias for \`src/\` (configured in ${fe.framework === "next" ? "`tsconfig`/`jsconfig`" : "`vite.config` and `tsconfig`/`jsconfig`"}).${fe.structure === "feature" ? "\n- **Feature boundaries.** Import a feature through its `index` file (`@/features/users`), never its internals." : ""}
+- **Imports** use the \`@/\` alias for \`src/\` (configured in ${fe.framework === "next" || fe.framework === "expo" ? "`tsconfig`/`jsconfig`" : "`vite.config` and `tsconfig`/`jsconfig`"}).${fe.framework === "expo" ? "\n- **Routes vs screens.** Files in `src/app/` are Expo Router routes that only re-export a screen; screens and everything else live outside `src/app/`." : ""}${fe.structure === "feature" ? "\n- **Feature boundaries.** Import a feature through its `index` file (`@/features/users`), never its internals." : ""}
 - **Data access.** Components → ${fe.framework === "vue" ? "composables" : "hooks"} → services → \`apiClient\`. Only \`apiClient\` knows about \`fetch\`.
 - **Styling.** ${
     fe.styling === "tailwind"
@@ -365,11 +386,13 @@ function frontendConventions(ctx) {
         ? fe.framework === "vue"
           ? "Scoped `<style>` blocks inside each SFC."
           : "One `*.module.css` file next to each component, imported as `styles`."
-        : "One global stylesheet with BEM class names (`block__element`)."
+        : fe.styling === "native"
+          ? "`StyleSheet.create` at the bottom of each component file; brand colors are inline constants."
+          : "One global stylesheet with BEM class names (`block__element`)."
   }`;
 }
 
-function backendConventions(ctx) {
+export function backendConventions(ctx) {
   const be = ctx.config.backend;
   const arch = BACKEND_ARCHITECTURES[be.framework].find((a) => a.value === be.architecture);
   const naming = {
@@ -413,9 +436,9 @@ curl -X POST http://localhost:${ctx.apiPort}/api/users \\
 ${backendConventions(ctx)}`;
 }
 
-function addFeature(ctx) {
+export function addFeature(ctx) {
   const { frontend: fe, backend: be } = ctx.config;
-  const fpre = ctx.fullstack ? "frontend/" : "";
+  const fpre = ctx.fullstack ? `${ctx.feDir}/` : "";
   const bpre = ctx.fullstack ? "backend/" : "";
   const out = ["## Adding a new feature", "", "Copy the *users* example. For a `products` feature:", ""];
   let i = 1;
@@ -428,14 +451,16 @@ function addFeature(ctx) {
       ],
       layer: [
         `Add \`${fpre}src/services/\` → product service, \`${fpre}src/${hooks}/\` → \`useProducts\`${fe.language === "ts" ? `, \`${fpre}src/types/\` → product types` : ""}.`,
-        `Add UI to \`${fpre}src/components/products/\` and a page/route if needed.`,
+        fe.framework === "expo"
+          ? `Add UI to \`${fpre}src/components/products/\`, a screen in \`${fpre}src/screens/\` and a route file in \`${fpre}src/app/\` that re-exports it.`
+          : `Add UI to \`${fpre}src/components/products/\` and a page/route if needed.`,
       ],
       atomic: [
         `Add the service, \`useProducts\` ${fe.framework === "vue" ? "composable" : "hook"}${fe.language === "ts" ? " and types" : ""} next to the user ones.`,
         "Build UI bottom-up: new atoms → a `ProductCard` molecule → a `ProductList` organism → use it in a page.",
       ],
     }[fe.structure];
-    steps.forEach((s) => out.push(`${i++}. **Frontend** — ${s}`));
+    steps.forEach((s) => out.push(`${i++}. **${ctx.mobile ? "Mobile" : "Frontend"}** — ${s}`));
   }
   if (be) {
     const steps = {
@@ -459,29 +484,39 @@ function addFeature(ctx) {
   return out.join("\n");
 }
 
-function scriptsSection(ctx) {
+export function scriptsSection(ctx) {
   const { config } = ctx;
   const pm = config.pm;
   const rows = [];
   if (ctx.fullstack) {
-    rows.push([runScript(pm, "dev"), "Run frontend + backend together"]);
-    rows.push([runScript(pm, "dev:frontend"), "Frontend only"]);
+    rows.push([runScript(pm, "dev"), ctx.mobile ? "Run the mobile app + backend together" : "Run frontend + backend together"]);
+    rows.push([runScript(pm, `dev:${ctx.feDir}`), ctx.mobile ? "Mobile app only (Expo dev server)" : "Frontend only"]);
     rows.push([runScript(pm, "dev:backend"), `Backend only (\`${devBackend(ctx)}\`)`]);
-    rows.push([runScript(pm, "build"), "Production build of the frontend"]);
+    rows.push([runScript(pm, "build"), ctx.mobile ? "Bundle the mobile app (`expo export`)" : "Production build of the frontend"]);
     if (config.extras.includes("docker")) {
       rows.push([runScript(pm, "docker:up"), "Build and start all containers"]);
       if (ctx.dockerInfo?.database) rows.push([runScript(pm, "db:up"), "Start only the database container"]);
     }
   } else {
     const pkg = JSON.parse(ctx.project.files.get("package.json") ?? "null");
-    if (pkg) for (const name of Object.keys(pkg.scripts)) rows.push([runScript(pm, name), describeScript(name)]);
+    if (pkg) for (const name of Object.keys(pkg.scripts)) rows.push([runScript(pm, name), describeScript(name, ctx.mobile)]);
   }
   if (config.extras.includes("prettier") && ctx.fullstack) rows.push([runScript(pm, "format"), "Format the whole repo with Prettier"]);
   if (!rows.length) return "";
   return `## Scripts\n\n| Command | What it does |\n| --- | --- |\n${rows.map(([c, d]) => `| \`${c}\` | ${d} |`).join("\n")}`;
 }
 
-const describeScript = (name) =>
+const MOBILE_SCRIPTS = {
+  dev: "Start the Expo dev server (QR code for Expo Go)",
+  start: "Start the Expo dev server",
+  android: "Open on an Android emulator / device",
+  ios: "Open on the iOS Simulator",
+  web: "Open in the browser",
+  build: "Bundle the JavaScript for iOS, Android and web (`expo export`)",
+};
+
+const describeScript = (name, mobile = false) =>
+  (mobile && MOBILE_SCRIPTS[name]) ||
   ({
     dev: "Start the dev server with hot reload",
     build: "Production build",
@@ -489,14 +524,18 @@ const describeScript = (name) =>
     preview: "Preview the production build locally",
     typecheck: "Type-check without emitting",
     format: "Format with Prettier",
-  })[name] ?? "";
+  }[name] ??
+    "");
 
 function envSection(ctx) {
   const { frontend: fe, backend: be } = ctx.config;
   const rows = [];
-  const fpre = ctx.fullstack ? "frontend/" : "";
+  const fpre = ctx.fullstack ? `${ctx.feDir}/` : "";
   const bpre = ctx.fullstack ? "backend/" : "";
-  if (fe) {
+  if (fe && ctx.mobile) {
+    rows.push([`${fpre}.env`, "EXPO_PUBLIC_APP_NAME", "App name shown in the UI"]);
+    rows.push([`${fpre}.env`, "EXPO_PUBLIC_API_URL", "Absolute API URL (optional; in development the app uses the Expo dev server's host)"]);
+  } else if (fe) {
     const file = fe.framework === "next" ? ".env.local" : ".env";
     const pub = fe.framework === "next" ? "NEXT_PUBLIC_" : "VITE_";
     rows.push([`${fpre}${file}`, `${pub}APP_NAME`, "App name shown in the UI"]);
@@ -516,6 +555,85 @@ function envSection(ctx) {
     rows.push([`${bpre}${ctx.backendInfo.apiDir}/appsettings.json`, "ClientUrl", "Allowed CORS origin"]);
     if (be.database !== "none") rows.push([`${bpre}${ctx.backendInfo.apiDir}/appsettings.json`, "ConnectionStrings:Default", "Database connection (override with `ConnectionStrings__Default`)"]);
   }
+  if (ctx.ai && be) {
+    const file = be.framework === "dotnet" ? "environment" : `${bpre}.env`;
+    rows.push([file, "ANTHROPIC_API_KEY", "Claude API key (optional after `ant auth login`)"]);
+    rows.push([file, "ANTHROPIC_MODEL", `Claude model for \`/api/chat\` (default \`${CLAUDE_MODEL}\`)`]);
+  }
   const note = "`.env` files are git-ignored; `.env.example` documents every variable — keep it in sync.";
   return `## Environment variables\n\n${note}\n\n| File | Variable | Purpose |\n| --- | --- | --- |\n${rows.map((r) => `| \`${r[0]}\` | \`${r[1]}\` | ${r[2]} |`).join("\n")}`;
+}
+
+function stylingLabel(fe) {
+  return fe.styling === "native" ? "React Native `StyleSheet`" : label(STYLING, fe.styling);
+}
+
+function MOBILE_NETWORK_NOTE(ctx) {
+  return `On a physical phone, the app reaches the API through your computer's LAN IP (taken from the Expo dev server), so the phone and the computer must be on the same network and port ${ctx.apiPort} must be reachable. Set \`EXPO_PUBLIC_API_URL\` to use a deployed API instead.`;
+}
+
+function mobileRun(ctx) {
+  const pm = ctx.config.pm;
+  return `\`\`\`bash
+${pm} install
+${runScript(pm, "dev")}       # Expo dev server: scan the QR code with Expo Go
+${runScript(pm, "ios")}       # iOS Simulator (macOS)
+${runScript(pm, "android")}   # Android emulator
+${runScript(pm, "web")}       # in the browser
+\`\`\`
+
+${MOBILE_NETWORK_NOTE(ctx)}
+
+To ship to the stores, build binaries with [EAS Build](https://docs.expo.dev/build/introduction/) (\`npx eas-cli build\`).`;
+}
+
+function aiSection(ctx) {
+  const { frontend: fe, backend: be } = ctx.config;
+  const bpre = ctx.fullstack ? "backend/" : "";
+  const lines = [
+    "## AI chat (Claude)",
+    "",
+    `The starter includes a chat ${fe ? `panel on the home ${ctx.mobile ? "screen" : "page"}` : "endpoint"} backed by the [Claude API](https://platform.claude.com/docs).`,
+    "",
+  ];
+  if (fe) {
+    const f = ctx.frontendInfo.chatFiles;
+    const fpre = ctx.fullstack ? `${ctx.feDir}/` : "";
+    lines.push("```text", "ChatPanel → useChat → chat service → apiClient → POST /api/chat → backend → Claude API", "```", "");
+    lines.push(`- **Client:** \`${fpre}${f.panel}\` renders the conversation; \`${fpre}${f.hook}\` keeps the history and sends all of it on every turn.`);
+  }
+  if (be) {
+    const sdk = { express: "`@anthropic-ai/sdk`", dotnet: "the `Anthropic` NuGet package", fastapi: "the `anthropic` Python package" }[be.framework];
+    lines.push(
+      `- **Server:** \`${bpre}${ctx.backendInfo.chatFile}\` calls Claude with ${sdk}. The API key stays on the server; clients never see it.`,
+      `- **Model:** \`${CLAUDE_MODEL}\` by default; change it with \`ANTHROPIC_MODEL\`. Requests use \`effort: "low"\` for quick chat replies; raise it in the chat service for harder tasks.`,
+      `- **Credentials:** run \`ant auth login\` (browser sign-in, nothing to copy), or set \`ANTHROPIC_API_KEY\` ${be.framework === "dotnet" ? "as an environment variable" : `in \`${bpre}.env\``}. Without credentials the endpoint answers 503 and says so.`,
+      "- **Refusals:** requests opt in to server-side fallbacks, so if a safety classifier declines a request, a fallback model answers within the same call. If every model declines, the endpoint answers 422.",
+      "",
+      "```bash",
+      `curl -X POST http://localhost:${ctx.apiPort}/api/chat \\`,
+      '  -H "Content-Type: application/json" \\',
+      `  -d '{"messages":[{"role":"user","content":"Say hi in five words"}]}'`,
+      "```",
+      "",
+      'The response is `{ "data": { "reply": "...", "model": "..." } }`. The endpoint is stateless: send the whole conversation each time (up to 50 messages).'
+    );
+  } else {
+    lines.push("- **Server:** this project has no backend. Point it at one that implements `POST /api/chat`, for example `npx create-apen api --type backend --extras ai`.");
+  }
+  return lines.join("\n");
+}
+
+function aiToolingSection(ctx) {
+  const { extras } = ctx.config;
+  const out = ["## Working with AI coding agents", ""];
+  if (extras.includes("agents"))
+    out.push(
+      "- **`AGENTS.md`** describes this project for coding agents (Claude Code, Codex, Cursor, Copilot and others): commands, structure, conventions and how to add a feature. **`CLAUDE.md`** imports it for Claude Code. Update it when conventions change."
+    );
+  if (extras.includes("mcp"))
+    out.push(
+      `- **\`.mcp.json\`** registers [MCP](https://modelcontextprotocol.io) servers that Claude Code offers to enable when you open this folder: ${mcpServers(ctx).map((m) => `**${m.name}** (${m.why})`).join(", ")}.`
+    );
+  return out.join("\n");
 }

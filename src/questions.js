@@ -14,7 +14,9 @@ import {
   REACT_STATE,
   BACKEND_ARCHITECTURES,
   EXTRAS,
+  DEFAULT_EXTRAS,
   PACKAGE_MANAGERS,
+  isMobile,
 } from "./catalog.js";
 import { toPackageName } from "./utils/naming.js";
 
@@ -83,15 +85,22 @@ export async function collectConfig(flags) {
     git: flags.git,
   };
 
-  // ── Frontend ────────────────────────────────────────────
+  // ── Frontend (web or mobile) ────────────────────────────
   if (type !== "backend") {
     const framework =
       preset.frontend ??
+      (type === "mobile" ? "expo" : null) ??
       flags.frontend ??
-      (await q.select({ message: "Frontend framework", options: FRONTENDS, initialValue: "react" }));
+      (await q.select({
+        message: type === "fullstack" ? "Frontend (web or mobile)" : "Frontend framework",
+        options: type === "frontend" ? FRONTENDS.filter((f) => !f.mobile) : FRONTENDS,
+        initialValue: "react",
+      }));
+    const mobile = isMobile(framework);
 
-    const language = await q.select({ message: "Frontend language", options: LANGUAGES, initialValue: "ts" });
-    const styling = await q.select({ message: "Styling", options: STYLING, initialValue: "tailwind" });
+    const language = await q.select({ message: mobile ? "App language" : "Frontend language", options: LANGUAGES, initialValue: "ts" });
+    // React Native styles with StyleSheet; there is no CSS to choose.
+    const styling = mobile ? "native" : await q.select({ message: "Styling", options: STYLING, initialValue: "tailwind" });
 
     const state =
       framework === "vue"
@@ -105,7 +114,7 @@ export async function collectConfig(flags) {
           });
 
     const router =
-      framework === "next"
+      framework === "next" || mobile
         ? true
         : await q.confirm({ message: framework === "vue" ? "Add Vue Router?" : "Add React Router?", initialValue: true });
 
@@ -120,7 +129,7 @@ export async function collectConfig(flags) {
   }
 
   // ── Backend ─────────────────────────────────────────────
-  if (type !== "frontend") {
+  if (type === "fullstack" || type === "backend") {
     const framework =
       preset.backend ??
       flags.backend ??
@@ -144,11 +153,13 @@ export async function collectConfig(flags) {
   }
 
   // ── Extras & tooling ────────────────────────────────────
-  config.extras = flags.extras ?? (await q.multiselect({
-    message: "Extras",
-    options: EXTRAS,
-    initialValues: EXTRAS.map((e) => e.value),
-  }));
+  config.extras =
+    flags.extras ??
+    (await q.multiselect({
+      message: "Extras",
+      options: EXTRAS.filter((e) => !(e.value === "docker" && type === "mobile")),
+      initialValues: DEFAULT_EXTRAS.filter((e) => !(e === "docker" && type === "mobile")),
+    }));
 
   const usesNode = config.frontend || config.backend?.framework === "express" || type === "fullstack";
   if (usesNode && !config.pm) {

@@ -1,6 +1,7 @@
 // ASP.NET Core Web API generator: layered, vertical slice, or clean architecture.
 import { randomUUID } from "node:crypto";
 import { toDotnetName } from "../../utils/naming.js";
+import { CLAUDE_MODEL, NUGET } from "../../versions.js";
 
 const SA_PASSWORD = "Apen_Str0ng!Passw0rd";
 
@@ -558,6 +559,8 @@ export function generateDotnet(ctx) {
     );
   }
 
+  const chat = ctx.ai ? writeChat({ cs, arch, N, apiDir, apiProject, ns }) : null;
+
   // ── Program.cs + DI ─────────────────────────────────────
   const cors = `builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
         policy.WithOrigins(builder.Configuration["ClientUrl"] ?? "http://localhost:${ctx.frontendPort}").AllowAnyHeader().AllowAnyMethod()));`;
@@ -593,7 +596,7 @@ export function generateDotnet(ctx) {
     cs(
       `src/${N}.Infrastructure/DependencyInjection.cs`,
       `
-      ${ef ? "using Microsoft.EntityFrameworkCore;\n" : ""}${db === "mongodb" ? "using MongoDB.Driver;\n" : ""}using ${ns.repoContract};
+      ${ef ? "using Microsoft.EntityFrameworkCore;\n" : ""}${db === "mongodb" ? "using MongoDB.Driver;\n" : ""}${chat ? `using ${chat.ns};\nusing ${chat.implNs};\n` : ""}using ${ns.repoContract};
       using ${ns.data};
       using ${ns.repo};
 
@@ -604,7 +607,14 @@ export function generateDotnet(ctx) {
           public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
           {
               ${dataRegistration("configuration", "services").replace(/\n/g, "\n        ")}
-              services.AddScoped<IUserRepository, UserRepository>();
+              services.AddScoped<IUserRepository, UserRepository>();${
+                chat
+                  ? `
+              // One Claude client for the app. Reads ANTHROPIC_API_KEY, or the profile saved by \`ant auth login\`.
+              services.AddSingleton(_ => new Anthropic.AnthropicClient());
+              services.AddScoped<IChatService, ClaudeChatService>();`
+                  : ""
+              }
               return services;
           }
       }
@@ -630,8 +640,11 @@ export function generateDotnet(ctx) {
             db === "mongodb" && "using MongoDB.Driver;",
             `using ${ns.data};`,
             `using ${ns.errors};`,
+            chat && `using ${chat.ns};`,
             `using ${ns.entity};`,
           ];
+  const claudeClient = `// One Claude client for the app. Reads ANTHROPIC_API_KEY, or the profile saved by \`ant auth login\`.
+    builder.Services.AddSingleton(_ => new Anthropic.AnthropicClient());`;
 
   const services =
     arch === "clean"
@@ -642,8 +655,14 @@ export function generateDotnet(ctx) {
         ? `builder.Services.AddControllers()${invalidModel};
     ${dataRegistration()}
     builder.Services.AddScoped<IUserRepository, UserRepository>();
-    builder.Services.AddScoped<IUserService, UserService>();`
-        : `${dataRegistration()}`;
+    builder.Services.AddScoped<IUserService, UserService>();${
+      chat
+        ? `
+    ${claudeClient}
+    builder.Services.AddScoped<IChatService, ChatService>();`
+        : ""
+    }`
+        : `${dataRegistration()}${chat ? `\n    ${claudeClient}` : ""}`;
 
   cs(
     `${apiDir}/Program.cs`,
@@ -668,7 +687,7 @@ export function generateDotnet(ctx) {
     app.UseCors();
 
     app.MapGet("/api/health", () => Results.Ok(new { data = new { status = "ok" } }));
-    ${arch === "vertical" ? "app.MapUserEndpoints();" : "app.MapControllers();"}
+    ${arch === "vertical" ? `app.MapUserEndpoints();${chat ? "\n    app.MapChatEndpoints();" : ""}` : "app.MapControllers();"}
 
     await app.Services.InitializeDatabaseAsync();
     app.Run();
@@ -677,14 +696,15 @@ export function generateDotnet(ctx) {
 
   // ── projects & solution ─────────────────────────────────
   const openApi = [["Microsoft.AspNetCore.OpenApi", `${major}.*`]];
+  const aiPackages = chat ? [NUGET.anthropic] : [];
   if (arch === "clean") {
     cs(`src/${N}.Domain/${N}.Domain.csproj`, csproj({}));
     cs(`src/${N}.Application/${N}.Application.csproj`, csproj({ refs: [`${N}.Domain`], frameworkRef: true }));
-    cs(`src/${N}.Infrastructure/${N}.Infrastructure.csproj`, csproj({ refs: [`${N}.Application`, `${N}.Domain`], packages: dbPackages, frameworkRef: true }));
+    cs(`src/${N}.Infrastructure/${N}.Infrastructure.csproj`, csproj({ refs: [`${N}.Application`, `${N}.Domain`], packages: [...dbPackages, ...aiPackages], frameworkRef: true }));
     cs(`${apiDir}/${apiProject}.csproj`, csproj({ sdk: "Microsoft.NET.Sdk.Web", packages: openApi, refs: [`${N}.Application`, `${N}.Infrastructure`] }));
     projects.push(`${N}.Domain`, `${N}.Application`, `${N}.Infrastructure`, apiProject);
   } else {
-    cs(`${apiDir}/${apiProject}.csproj`, csproj({ sdk: "Microsoft.NET.Sdk.Web", packages: [...openApi, ...dbPackages] }));
+    cs(`${apiDir}/${apiProject}.csproj`, csproj({ sdk: "Microsoft.NET.Sdk.Web", packages: [...openApi, ...dbPackages, ...aiPackages] }));
     projects.push(apiProject);
   }
 
@@ -742,6 +762,17 @@ export function generateDotnet(ctx) {
     Content-Type: application/json
 
     { "name": "Ada Lovelace", "email": "ada@example.com" }
+    ${
+      chat
+        ? `
+    ###
+
+    POST {{Api}}/api/chat
+    Content-Type: application/json
+
+    { "messages": [{ "role": "user", "content": "Say hi in five words" }] }`
+        : ""
+    }
     `
   );
 
@@ -750,6 +781,7 @@ export function generateDotnet(ctx) {
     apiProject,
     apiDir,
     projects,
+    chatFile: chat?.file ?? null,
     flowFiles:
       arch === "vertical"
         ? [
@@ -768,13 +800,13 @@ export function generateDotnet(ctx) {
         ? [
             [`src/${N}.Domain/`, "Entities and repository interfaces. Depends on nothing."],
             [`src/${N}.Application/`, "Use cases (`UserService`), DTOs, application errors. Depends on Domain."],
-            [`src/${N}.Infrastructure/`, "EF Core / MongoDB / in-memory persistence and repository implementations."],
+            [`src/${N}.Infrastructure/`, `EF Core / MongoDB / in-memory persistence and repository implementations${ctx.ai ? "; `Ai/ClaudeChatService` calls Claude" : ""}.`],
             [`${apiDir}/`, "ASP.NET Core host: controllers, middleware, `Program.cs` (composition root)."],
           ]
         : arch === "layered"
           ? [
               [`${apiDir}/Controllers/`, "HTTP endpoints — thin, call services."],
-              [`${apiDir}/Services/`, "Business rules."],
+              [`${apiDir}/Services/`, ctx.ai ? "Business rules; `ChatService` calls Claude." : "Business rules."],
               [`${apiDir}/Repositories/`, "Data access behind `IUserRepository`."],
               [`${apiDir}/Data/`, "DbContext / database client and startup initialisation."],
               [`${apiDir}/Models/`, "Entities."],
@@ -784,6 +816,7 @@ export function generateDotnet(ctx) {
             ]
           : [
               [`${apiDir}/Features/Users/`, "The Users slice: entity, DTOs, one handler per use case, endpoint mapping."],
+              ...(ctx.ai ? [[`${apiDir}/Features/Chat/`, "The Chat slice: `POST /api/chat` → `SendChatMessage` → Claude API."]] : []),
               [`${apiDir}/Common/Data/`, "Shared persistence (DbContext / client) and initialisation."],
               [`${apiDir}/Common/Errors/`, "`AppException` + global exception handler."],
             ],
@@ -824,4 +857,228 @@ function solution(projects) {
     "",
   ];
   return lines.join("\r\n");
+}
+
+// The AI chat feature: POST /api/chat → validate → Claude. Same contract as the other backends.
+function writeChat({ cs, arch, N, apiDir, apiProject, ns }) {
+  const loc =
+    arch === "clean"
+      ? {
+          ns: `${N}.Application.Chat`,
+          implNs: `${N}.Infrastructure.Ai`,
+          dtos: `src/${N}.Application/Chat/ChatDtos.cs`,
+          contract: `src/${N}.Application/Chat/IChatService.cs`,
+          impl: `src/${N}.Infrastructure/Ai/ClaudeChatService.cs`,
+          implClass: "ClaudeChatService",
+        }
+      : arch === "layered"
+        ? {
+            ns: ns.service,
+            dtosNs: ns.dtos,
+            implNs: ns.service,
+            dtos: `${apiDir}/DTOs/ChatDtos.cs`,
+            contract: `${apiDir}/Services/IChatService.cs`,
+            impl: `${apiDir}/Services/ChatService.cs`,
+            implClass: "ChatService",
+          }
+        : { ns: `${apiProject}.Features.Chat`, dtos: `${apiDir}/Features/Chat/ChatDtos.cs`, impl: `${apiDir}/Features/Chat/SendChatMessage.cs` };
+  const dtosNs = loc.dtosNs ?? loc.ns;
+  const vertical = arch === "vertical";
+
+  // Shared request code. \`pad\` is the template column of the method body it is placed in.
+  const callClaude = (pad) =>
+    `
+    BetaMessage response;
+    try
+    {
+        response = await client.Beta.Messages.Create(new MessageCreateParams
+        {
+            Model = configuration["ANTHROPIC_MODEL"] ?? "${CLAUDE_MODEL}",
+            MaxTokens = 16000,
+            // Chat replies rarely need deep reasoning; raise effort for harder tasks.
+            OutputConfig = new BetaOutputConfig { Effort = Effort.Low },
+            // If a safety classifier declines, a fallback model answers within the same call.
+            Betas = ["server-side-fallback-2026-07-01"],
+            Fallbacks = new Default(),
+            System = SystemPrompt,
+            Messages = messages.Select(m => m.Role == "assistant"
+                ? (BetaMessageParam)new BetaAssistantMessageParam { Content = m.Content }
+                : new BetaUserMessageParam { Content = m.Content }).ToList(),
+        }, ct);
+    }
+    catch (AnthropicUnauthorizedException)
+    {
+        throw new AppException(StatusCodes.Status503ServiceUnavailable,
+            "Claude credentials are missing or invalid. Run \`ant auth login\` or set ANTHROPIC_API_KEY, then restart the API.");
+    }
+    catch (AnthropicRateLimitException)
+    {
+        throw new AppException(StatusCodes.Status429TooManyRequests, "Claude is rate limited. Try again in a moment.");
+    }
+    catch (AnthropicBadRequestException ex)
+    {
+        throw new AppException(StatusCodes.Status400BadRequest, ex.Message);
+    }
+    catch (AnthropicIOException)
+    {
+        throw new AppException(StatusCodes.Status502BadGateway, "Could not reach the Claude API.");
+    }
+    catch (AnthropicServiceException ex)
+    {
+        throw new AppException(StatusCodes.Status502BadGateway, $"Claude API error: {ex.Message}");
+    }
+
+    if (response.StopReason == BetaStopReason.Refusal)
+        throw new AppException(StatusCodes.Status422UnprocessableEntity, "Claude declined to answer this request.");
+    var reply = string.Concat(response.Content.Select(block => block.TryPickText(out var text) ? text.Text : ""));`
+      .replace(/^\n/, "")
+      .split("\n")
+      .map((line) => line.replace(/^ {4}/, ""))
+      .map((line, i) => (i === 0 || !line ? line : " ".repeat(pad) + line))
+      .join("\n");
+
+  const systemPrompt = (pad) => `private const string SystemPrompt =
+${" ".repeat(pad)}"You are a helpful assistant inside this app. Answer clearly and briefly. Use plain text unless the user asks for code.";`;
+  const anthropicUsings = ["using Anthropic;", "using Anthropic.Exceptions;", "using Anthropic.Models.Beta.Messages;"];
+
+  if (vertical) {
+    cs(
+      loc.dtos,
+      `
+      namespace ${loc.ns};
+
+      public record ChatMessageDto(string Role, string Content);
+
+      /// <summary>The client sends the whole conversation each turn; the API itself is stateless.</summary>
+      public record ChatRequest(List<ChatMessageDto>? Messages);
+
+      public record ChatReply(string Reply, string Model);
+      `
+    );
+    cs(
+      loc.impl,
+      `
+      ${anthropicUsings.join("\n")}
+      using ${ns.errors};
+
+      namespace ${loc.ns};
+
+      /// <summary>Sends the conversation to Claude. The API key stays on the server; clients only see /api/chat.</summary>
+      public static class SendChatMessage
+      {
+          ${systemPrompt(14)}
+
+          public static async Task<IResult> Handle(ChatRequest request, AnthropicClient client, IConfiguration configuration, CancellationToken ct)
+          {
+              var messages = request.Messages ?? [];
+              if (messages.Count is 0 or > 50)
+                  throw new AppException(StatusCodes.Status400BadRequest, "Send between 1 and 50 messages");
+              if (messages.Any(m => m.Role is not ("user" or "assistant")))
+                  throw new AppException(StatusCodes.Status400BadRequest, "Role must be \\"user\\" or \\"assistant\\"");
+              if (messages.Any(m => string.IsNullOrWhiteSpace(m.Content) || m.Content.Length > 8000))
+                  throw new AppException(StatusCodes.Status400BadRequest, "Messages must be 1 to 8000 characters");
+              if (messages[^1].Role != "user")
+                  throw new AppException(StatusCodes.Status400BadRequest, "The last message must come from the user");
+
+              ${callClaude(14)}
+              return Results.Ok(new { data = new ChatReply(reply, response.Model) });
+          }
+      }
+      `
+    );
+    cs(
+      `${apiDir}/Features/Chat/ChatEndpoints.cs`,
+      `
+      namespace ${loc.ns};
+
+      /// <summary>All HTTP endpoints of the Chat slice.</summary>
+      public static class ChatEndpoints
+      {
+          public static IEndpointRouteBuilder MapChatEndpoints(this IEndpointRouteBuilder app)
+          {
+              app.MapGroup("/api/chat").WithTags("Chat").MapPost("/", SendChatMessage.Handle);
+              return app;
+          }
+      }
+      `
+    );
+    return { ns: loc.ns, file: loc.impl };
+  }
+
+  cs(
+    loc.dtos,
+    `
+    using System.ComponentModel.DataAnnotations;
+
+    namespace ${dtosNs};
+
+    public record ChatMessageDto(
+        [Required, RegularExpression("^(user|assistant)$", ErrorMessage = "Role must be \\"user\\" or \\"assistant\\"")] string Role,
+        [Required, StringLength(8000)] string Content);
+
+    /// <summary>The client sends the whole conversation each turn; the API itself is stateless.</summary>
+    public record ChatRequest([Required, MinLength(1), MaxLength(50)] List<ChatMessageDto> Messages) : IValidatableObject
+    {
+        public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+        {
+            if (Messages is { Count: > 0 } && Messages[^1].Role != "user")
+                yield return new ValidationResult("The last message must come from the user", [nameof(Messages)]);
+        }
+    }
+
+    public record ChatReply(string Reply, string Model);
+    `
+  );
+  cs(
+    loc.contract,
+    `
+    ${dtosNs !== loc.ns ? `using ${dtosNs};\n` : ""}
+    namespace ${loc.ns};
+
+    public interface IChatService
+    {
+        Task<ChatReply> ReplyAsync(IReadOnlyList<ChatMessageDto> messages, CancellationToken ct = default);
+    }
+    `
+  );
+  cs(
+    loc.impl,
+    `
+    ${[...anthropicUsings, `using ${ns.errors};`, loc.ns !== loc.implNs && `using ${loc.ns};`, dtosNs !== loc.implNs && dtosNs !== loc.ns && `using ${dtosNs};`].filter(Boolean).join("\n")}
+
+    namespace ${loc.implNs};
+
+    /// <summary>Sends the conversation to Claude. The API key stays on the server; clients only see /api/chat.</summary>
+    public class ${loc.implClass}(AnthropicClient client, IConfiguration configuration) : IChatService
+    {
+        ${systemPrompt(12)}
+
+        public async Task<ChatReply> ReplyAsync(IReadOnlyList<ChatMessageDto> messages, CancellationToken ct = default)
+        {
+            ${callClaude(12)}
+            return new ChatReply(reply, response.Model);
+        }
+    }
+    `
+  );
+  cs(
+    `${apiDir}/Controllers/ChatController.cs`,
+    `
+    using Microsoft.AspNetCore.Mvc;
+    using ${loc.ns};
+    ${dtosNs !== loc.ns ? `using ${dtosNs};\n` : ""}
+    namespace ${ns.controllers};
+
+    /// <summary>POST /api/chat: returns Claude's reply as { "data": { "reply", "model" } }.</summary>
+    [ApiController]
+    [Route("api/[controller]")]
+    public class ChatController(IChatService chat) : ControllerBase
+    {
+        [HttpPost]
+        public async Task<IActionResult> Send(ChatRequest request, CancellationToken ct) =>
+            Ok(new { data = await chat.ReplyAsync(request.Messages, ct) });
+    }
+    `
+  );
+  return { ns: loc.ns, implNs: loc.implNs, file: loc.impl };
 }
