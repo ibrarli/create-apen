@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import * as p from "./ui/prompts.js";
 import { banner, bold, dim, orange, blue, gradient } from "./ui/theme.js";
 import { collectConfig, Cancelled } from "./questions.js";
-import { FRONTENDS, BACKENDS, PRESETS, EXTRAS, port, label, isMobile } from "./catalog.js";
+import { FRONTENDS, BACKENDS, PRESETS, EXTRAS, AI_TOOLS, port, label, isMobile } from "./catalog.js";
 import { Project } from "./utils/project.js";
 import { hasCommand, commandVersion, run, detectPackageManager, runScript } from "./utils/exec.js";
 import { pascal, snake } from "./utils/naming.js";
@@ -19,7 +19,7 @@ import { generateFastapi } from "./generators/backend/fastapi.js";
 import { generateDocker } from "./generators/shared/docker.js";
 import { generateRoot } from "./generators/shared/root.js";
 import { generateReadmes } from "./generators/shared/readme.js";
-import { generateAgentFiles } from "./generators/shared/agents.js";
+import { generateAi } from "./generators/shared/ai.js";
 
 const require = createRequire(import.meta.url);
 const { version } = require("../package.json");
@@ -34,6 +34,7 @@ ${bold("Options")}
   --frontend <name>   ${FRONTENDS.map((x) => x.value).join(" | ")}
   --backend <name>    ${BACKENDS.map((x) => x.value).join(" | ")}
   --extras <list>     comma-separated: ${EXTRAS.map((x) => x.value).join(",")}
+  --ai <list>         comma-separated: ${AI_TOOLS.map((x) => x.value).join(",")} ${dim("(or none)")}
   --pm <name>         npm | pnpm | yarn | bun
   --no-install        skip installing dependencies
   --no-git            skip git init + first commit
@@ -46,7 +47,8 @@ ${bold("Examples")}
   npx create-apen dashboard --preset next-dotnet --yes
   npx create-apen web --type frontend --frontend vue
   npx create-apen app --type mobile --yes
-  npx create-apen shop --preset expo-express --extras docker,agents,mcp,ai
+  npx create-apen shop --preset expo-express --extras docker,env,ai --ai agents,claude,mcp
+  npx create-apen api --type backend --backend fastapi --ai agents,claude,skills,subagents
 `;
 
 export function parseArgs(argv) {
@@ -70,6 +72,7 @@ export function parseArgs(argv) {
     else if (arg === "--backend") flags.backend = value();
     else if (arg === "--pm") flags.pm = value();
     else if (arg === "--extras") flags.extras = value().split(",").map((x) => x.trim()).filter(Boolean);
+    else if (arg === "--ai") flags.ai = value().split(",").map((x) => x.trim()).filter((x) => x && x !== "none");
     else if (arg.startsWith("-")) throw new Error(`Unknown option ${arg}`);
     else flags.name ??= arg;
   }
@@ -78,6 +81,8 @@ export function parseArgs(argv) {
   if (flags.frontend && !FRONTENDS.some((x) => x.value === flags.frontend)) throw new Error(`Unknown frontend "${flags.frontend}"`);
   if (flags.backend && !BACKENDS.some((x) => x.value === flags.backend)) throw new Error(`Unknown backend "${flags.backend}"`);
   for (const extra of flags.extras ?? []) if (!EXTRAS.some((x) => x.value === extra)) throw new Error(`Unknown extra "${extra}"`);
+  const badAi = flags.ai?.find((x) => !AI_TOOLS.some((t) => t.value === x));
+  if (badAi) throw new Error(`Unknown AI tool "${badAi}"`);
   if (flags.pm && !["npm", "pnpm", "yarn", "bun"].includes(flags.pm)) throw new Error(`Unknown package manager "${flags.pm}"`);
   return flags;
 }
@@ -125,8 +130,8 @@ export function buildProject(config) {
   }
   if (config.extras.includes("docker") && (be || !mobile)) ctx.dockerInfo = generateDocker(ctx);
   generateRoot(ctx);
+  ctx.aiInfo = generateAi(ctx);
   generateReadmes(ctx);
-  generateAgentFiles(ctx);
   return ctx;
 }
 
@@ -260,6 +265,7 @@ export async function main(argv = process.argv.slice(2)) {
   ].filter(Boolean);
   const keyWhere = config.backend?.framework === "dotnet" ? "as an environment variable" : `in ${ctx.fullstack ? "backend/" : ""}.env`;
   const aiHint = ctx.ai && config.backend ? [dim(`AI chat: run \`ant auth login\`, or set ANTHROPIC_API_KEY ${keyWhere}.`), ""] : [];
-  p.note([...next.map((l) => `${dim("$")} ${l}`), "", ...urls, "", ...aiHint, dim("README.md explains the structure and the request flow.")].join("\n"), "Next steps");
+  const agentHint = ctx.aiInfo ? [dim("AGENTS.md briefs your AI coding agent.")] : [];
+  p.note([...next.map((l) => `${dim("$")} ${l}`), "", ...urls, "", ...aiHint, dim("README.md explains the structure and the request flow."), ...agentHint].join("\n"), "Next steps");
   p.outro(`${gradient("Happy building!")} ${dim("— Apen Apps")}`);
 }

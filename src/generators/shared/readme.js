@@ -13,9 +13,8 @@ import {
 import { runScript } from "../../utils/exec.js";
 import { devBackend } from "./root.js";
 import { CLAUDE_MODEL } from "../../versions.js";
-import { mcpServers } from "./agents.js";
 
-const DB_LABEL = { mongodb: "MongoDB", postgres: "PostgreSQL", mysql: "MySQL", sqlserver: "SQL Server", sqlite: "SQLite", none: "None (in-memory)" };
+export const DB_LABEL = { mongodb: "MongoDB", postgres: "PostgreSQL", mysql: "MySQL", sqlserver: "SQL Server", sqlite: "SQLite", none: "None (in-memory)" };
 
 export function generateReadmes(ctx) {
   const { project, config } = ctx;
@@ -69,7 +68,7 @@ ${ctx.project.tree("", { maxDepth: ctx.fullstack ? 5 : 6 })}
   parts.push(addFeature(ctx));
   parts.push(scriptsSection(ctx));
   if (config.extras.includes("env")) parts.push(envSection(ctx));
-  if (config.extras.includes("agents") || config.extras.includes("mcp")) parts.push(aiToolingSection(ctx));
+  if (ctx.aiInfo) parts.push(agentsSection(ctx));
 
   parts.push(`---
 
@@ -436,11 +435,16 @@ curl -X POST http://localhost:${ctx.apiPort}/api/users \\
 ${backendConventions(ctx)}`;
 }
 
-export function addFeature(ctx) {
+function addFeature(ctx) {
+  return ["## Adding a new feature", "", "Copy the *users* example. For a `products` feature:", "", ...featureSteps(ctx)].join("\n");
+}
+
+/** Numbered steps for adding a `products` feature, shared by the README and the add-feature skill. */
+export function featureSteps(ctx) {
   const { frontend: fe, backend: be } = ctx.config;
   const fpre = ctx.fullstack ? `${ctx.feDir}/` : "";
   const bpre = ctx.fullstack ? "backend/" : "";
-  const out = ["## Adding a new feature", "", "Copy the *users* example. For a `products` feature:", ""];
+  const out = [];
   let i = 1;
   if (fe) {
     const hooks = fe.framework === "vue" ? "composables" : "hooks";
@@ -481,7 +485,7 @@ export function addFeature(ctx) {
     }[be.framework][be.architecture];
     steps.forEach((s) => out.push(`${i++}. **Backend** — ${s}`));
   }
-  return out.join("\n");
+  return out;
 }
 
 export function scriptsSection(ctx) {
@@ -624,16 +628,25 @@ function aiSection(ctx) {
   return lines.join("\n");
 }
 
-function aiToolingSection(ctx) {
-  const { extras } = ctx.config;
-  const out = ["## Working with AI coding agents", ""];
-  if (extras.includes("agents"))
-    out.push(
-      "- **`AGENTS.md`** describes this project for coding agents (Claude Code, Codex, Cursor, Copilot and others): commands, structure, conventions and how to add a feature. **`CLAUDE.md`** imports it for Claude Code. Update it when conventions change."
-    );
-  if (extras.includes("mcp"))
-    out.push(
-      `- **\`.mcp.json\`** registers [MCP](https://modelcontextprotocol.io) servers that Claude Code offers to enable when you open this folder: ${mcpServers(ctx).map((m) => `**${m.name}** (${m.why})`).join(", ")}.`
-    );
-  return out.join("\n");
+function agentsSection(ctx) {
+  const { files, tools } = ctx.aiInfo;
+  const why = [
+    "**One source of truth.** `AGENTS.md` holds the brief; the tool-specific files only point to it, so nothing is loaded twice.",
+    ctx.fullstack && `**Context loads when needed.** The root brief is short; \`${ctx.feDir}/\` and \`backend/\` details load only when an agent works there.`,
+    tools.includes("skills") && "**Playbooks instead of exploration.** Skills list the exact files to read and create, and are loaded only when used.",
+    tools.includes("subagents") && "**Separate context windows.** Reviews and doc updates run in subagents, so they don't fill the main conversation (docs-keeper runs on the cheaper Haiku model).",
+    "**Nothing heavy is read.** Agents are told — and, where the tool supports it, blocked — to skip dependencies, lockfiles, build output and `.env`.",
+    "**A clear finish line.** Every brief names the exact command that proves a change works, so agents don't guess or start servers.",
+  ].filter(Boolean);
+  return `## Working with AI agents
+
+The repo ships context files so coding agents (Claude Code, Codex, Cursor, Copilot, Gemini…) start with the right picture instead of exploring — fewer tokens, fewer wrong guesses.
+
+| File | What it does |
+| --- | --- |
+${files.map(([file, text]) => `| \`${file}\` | ${text} |`).join("\n")}
+
+${why.map((w) => `- ${w}`).join("\n")}
+
+Keep \`AGENTS.md\` short and current: agents read every line of it on every task.`;
 }

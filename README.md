@@ -31,8 +31,8 @@ npm create apen@latest
 - lays out folders using the structure you chose,
 - installs dependencies (npm / pnpm / yarn / bun, `dotnet restore`, Python venv + pip),
 - adds Docker, docker-compose with your database, CI, Prettier and `.env` files,
-- sets the project up for AI coding agents (`AGENTS.md`, `CLAUDE.md`, `.mcp.json`) and can add a Claude-powered chat feature,
 - writes a README that explains the structure and walks through a request from the UI to the database,
+- adds `AGENTS.md`, `CLAUDE.md`, skills, subagents, MCP servers and Cursor/Copilot/Gemini rules so AI coding agents work faster on fewer tokens, and can add a Claude-powered chat feature,
 - creates a git repository with a first commit.
 
 Built by [Apen Apps](https://www.apenapps.com). The terminal UI uses the Apen brand colors.
@@ -55,7 +55,7 @@ npx create-apen my-shop --preset mern --yes
 npx create-apen dashboard --preset next-dotnet --yes --pm pnpm
 npx create-apen web --type frontend --frontend vue
 npx create-apen app --type mobile --yes
-npx create-apen shop --preset expo-express --extras docker,env,agents,mcp,ai
+npx create-apen shop --preset expo-express --extras docker,env,ai --ai agents,claude,mcp
 ```
 
 ## What you can generate
@@ -111,9 +111,24 @@ Pick **Mobile app only**, or choose React Native (Expo) as the client of a full-
 - **Prettier + EditorConfig**
 - **GitHub Actions CI**: builds every app, plus `docker compose build`.
 - **.env files**: `.env` and `.env.example` for every app.
-- **AI agent rules**: `AGENTS.md` (read by Claude Code, Codex, Cursor, Copilot and others) with the project's commands, layout, conventions and rules, plus a `CLAUDE.md` that imports it.
-- **MCP servers**: `.mcp.json` with servers that fit the stack: Context7 for library docs, Playwright for web UIs, and read-only access to a PostgreSQL or MongoDB development database.
 - **AI chat feature** (opt-in): `POST /api/chat` on the backend, calling the Claude API (`claude-opus-5-5`) through the official Anthropic SDK for Node.js, Python or .NET, and a chat panel on the home page or screen. The API key stays on the server. Sign in with `ant auth login` or set `ANTHROPIC_API_KEY`.
+
+### AI coding agents
+
+Pick the agents you use and the project ships with context files for them, so they start with the right picture instead of spending tokens exploring:
+
+| Option | What you get |
+| --- | --- |
+| `agents` | `AGENTS.md`: a short brief with the stack, the exact run/check commands, the rules and what not to read. Read by Codex, Cursor, Copilot, Gemini, Windsurf, Zed and others. Full-stack repos also get `frontend/AGENTS.md` (or `mobile/AGENTS.md`) and `backend/AGENTS.md` with the folder map, request flow and conventions, loaded only when an agent works on that side. |
+| `claude` | `CLAUDE.md` (imports `AGENTS.md`, plus per-side `CLAUDE.md` files that load on demand) and `.claude/settings.json`, which allows the check commands and blocks reading `node_modules`, lockfiles, build output and `.env`. |
+| `skills` | `.claude/skills/`: `/add-feature` lists the exact files to copy and create for a new resource, `/grill-me` makes the agent interview you until the spec is clear, `/verify` runs the right type-check/build and fixes failures. Skills load only when used. |
+| `subagents` | `.claude/agents/`: `code-reviewer` checks the diff against the conventions, and `docs-keeper` (Haiku) keeps `AGENTS.md` and the README current. Each runs in its own context window. |
+| `mcp` | `.mcp.json` with MCP servers that fit the stack: Context7 for library docs, Playwright for web UIs, and read-only access to a PostgreSQL or MongoDB development database. Claude Code asks before enabling them. |
+| `cursor` | `.cursor/rules/` (always-on pointer plus folder-scoped rules) and `.cursorignore`. |
+| `copilot` | `.github/copilot-instructions.md` and path-scoped `.github/instructions/*.instructions.md`. |
+| `gemini` | `.gemini/settings.json` (loads `AGENTS.md`) and `.geminiignore`. |
+
+Every tool file points to `AGENTS.md` instead of copying it, so there is one brief to keep current and nothing is loaded twice.
 
 ## What the generated project looks like
 
@@ -137,7 +152,8 @@ npx create-apen [project-name] [options]
 --type <type>       fullstack | frontend | mobile | backend
 --frontend <name>   react | next | vue | expo
 --backend <name>    express | dotnet | fastapi
---extras <list>     comma-separated: docker,prettier,ci,env,agents,mcp,ai
+--extras <list>     comma-separated: docker,prettier,ci,env,ai
+--ai <list>         comma-separated: agents,claude,skills,subagents,mcp,cursor,copilot,gemini (or none)
 --pm <name>         npm | pnpm | yarn | bun
 --no-install        skip installing dependencies
 --no-git            skip git init + first commit
@@ -178,7 +194,7 @@ src/
 └── generators/
     ├── frontend/         # react.js (React + Next.js), vue.js, expo.js (React Native), folder-structure map, styles
     ├── backend/          # express.js, dotnet.js, fastapi.js
-    └── shared/           # docker, root files (CI, gitignore, scripts), README, agents (AGENTS.md, .mcp.json)
+    └── shared/           # docker, root files (CI, gitignore, scripts), README, AI agent files (ai.js)
 ```
 
 Templates are written once in TypeScript. JavaScript variants come from stripping the types with [sucrase](https://github.com/alangpierce/sucrase), so the two never drift apart.

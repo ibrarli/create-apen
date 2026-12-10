@@ -171,13 +171,25 @@ export const EXTRAS = [
   { value: "prettier", label: "Prettier + EditorConfig", hint: "consistent formatting" },
   { value: "ci", label: "GitHub Actions CI", hint: "build & check on every push" },
   { value: "env", label: ".env files", hint: ".env + .env.example" },
-  { value: "agents", label: "AI agent rules", hint: "AGENTS.md + CLAUDE.md so coding agents follow your conventions" },
-  { value: "mcp", label: "MCP servers", hint: ".mcp.json: library docs, browser testing, database" },
   { value: "ai", label: "AI chat feature", hint: "Claude-powered /api/chat endpoint + chat screen", default: false },
 ];
 
 /** Extras that are pre-selected (everything except opt-in features). */
 export const DEFAULT_EXTRAS = EXTRAS.filter((e) => e.default !== false).map((e) => e.value);
+
+// AGENTS.md is the shared brief; every other entry builds on it and pulls it in automatically.
+export const AI_TOOLS = [
+  { value: "agents", label: "AGENTS.md", hint: "one short project brief read by Codex, Cursor, Copilot, Gemini, Windsurf, Zed… so agents don't explore to orient" },
+  { value: "claude", label: "Claude Code", hint: "CLAUDE.md imports AGENTS.md; settings block reads of node_modules, lockfiles, builds and .env" },
+  { value: "skills", label: "Agent skills", hint: "/add-feature, /grill-me, /verify: playbooks loaded only when used" },
+  { value: "subagents", label: "Claude subagents", hint: "code-reviewer + docs-keeper (Haiku), each in its own context window" },
+  { value: "mcp", label: "MCP servers", hint: ".mcp.json: library docs, browser testing, read-only database access" },
+  { value: "cursor", label: "Cursor", hint: "project rules scoped by folder + .cursorignore" },
+  { value: "copilot", label: "GitHub Copilot", hint: "copilot-instructions.md + path-scoped instructions" },
+  { value: "gemini", label: "Gemini CLI", hint: "reads AGENTS.md + .geminiignore" },
+];
+
+export const DEFAULT_AI_TOOLS = ["agents", "claude", "skills", "mcp"];
 
 export const PACKAGE_MANAGERS = ["npm", "pnpm", "yarn", "bun"];
 

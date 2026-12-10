@@ -1,15 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildProject, parseArgs } from "../src/index.js";
-import { DATABASES, BACKEND_ARCHITECTURES } from "../src/catalog.js";
+import { DATABASES, BACKEND_ARCHITECTURES, AI_TOOLS } from "../src/catalog.js";
 
 const EXTRAS = ["docker", "prettier", "ci", "env"];
+const AI = AI_TOOLS.map((t) => t.value);
 
-function config({ frontend = null, backend = null, extras = EXTRAS }) {
-  return { name: "demo-app", packageName: "demo-app", dir: "/tmp/demo-app", frontend, backend, extras, pm: "npm" };
+function config({ frontend = null, backend = null, extras = EXTRAS, ai = AI }) {
+  return { name: "demo-app", packageName: "demo-app", dir: "/tmp/demo-app", frontend, backend, extras, ai, pm: "npm" };
 }
 
-const AI_EXTRAS = [...EXTRAS, "agents", "mcp", "ai"];
+const AI_EXTRAS = [...EXTRAS, "ai"];
 
 function check(ctx, label) {
   for (const [file, content] of ctx.project.files) {
@@ -77,7 +78,7 @@ test("every mobile (Expo) combination generates cleanly", () => {
   }
 });
 
-test("AI chat, agent rules and MCP config generate for every backend", () => {
+test("AI chat and MCP config generate for every backend", () => {
   for (const be of backends) {
     const ctx = buildProject(config({ backend: be, extras: AI_EXTRAS }));
     const label = `ai ${JSON.stringify(be)}`;
@@ -86,7 +87,7 @@ test("AI chat, agent rules and MCP config generate for every backend", () => {
     assert.ok(chatFile && ctx.project.has(chatFile), `${label}: missing chat file ${chatFile}`);
     assert.match(ctx.project.files.get(chatFile), /server-side-fallback-2026-07-01/, `${label}: fallbacks`);
     for (const f of ["AGENTS.md", "CLAUDE.md", ".mcp.json"]) assert.ok(ctx.project.has(f), `${label}: missing ${f}`);
-    assert.match(ctx.project.files.get("AGENTS.md"), /## Commands[\s\S]*## Conventions[\s\S]*## Rules/, `${label}: AGENTS.md sections`);
+    assert.match(ctx.project.files.get("AGENTS.md"), /## Commands[\s\S]*## Rules[\s\S]*POST \/api\/chat/, `${label}: AGENTS.md sections`);
     assert.match(ctx.project.files.get("README.md"), /## AI chat \(Claude\)/, `${label}: README section`);
     const mcp = JSON.parse(ctx.project.files.get(".mcp.json")).mcpServers;
     assert.ok(mcp.context7, `${label}: context7`);
@@ -116,11 +117,52 @@ test("AI chat adds a chat screen to every frontend", () => {
 
 test("mobile full-stack projects live in mobile/ and only containerise the API", () => {
   const ctx = buildProject(config({ frontend: mobiles[0], backend: backends[0], extras: AI_EXTRAS }));
-  for (const f of ["mobile/package.json", "mobile/app.json", "backend/package.json", "docker-compose.yml", "AGENTS.md"]) assert.ok(ctx.project.has(f), `missing ${f}`);
+  for (const f of ["mobile/package.json", "mobile/app.json", "backend/package.json", "docker-compose.yml", "AGENTS.md", "mobile/AGENTS.md", "mobile/CLAUDE.md", ".cursor/rules/mobile.mdc"])
+    assert.ok(ctx.project.has(f), `missing ${f}`);
+  for (const [f, content] of ctx.project.files)
+    if (/(^|\/)(AGENTS|CLAUDE)\.md$|^\.(claude|cursor|github)\//.test(f)) assert.doesNotMatch(content, /frontend\//, `${f} points at frontend/ in a mobile repo`);
   assert.ok(!ctx.project.has("frontend/package.json"));
   const root = JSON.parse(ctx.project.files.get("package.json"));
   assert.ok(root.scripts["dev:mobile"], "root dev:mobile script");
   assert.doesNotMatch(ctx.project.files.get("docker-compose.yml"), /^ {2}frontend:/m);
+});
+
+test("AI agent files share one AGENTS.md brief and load per side", () => {
+  const ctx = buildProject(config({ frontend: frontends[0], backend: backends[0] }));
+  for (const f of [
+    "AGENTS.md",
+    "frontend/AGENTS.md",
+    "backend/AGENTS.md",
+    "CLAUDE.md",
+    "frontend/CLAUDE.md",
+    ".claude/settings.json",
+    ".claude/skills/add-feature/SKILL.md",
+    ".claude/skills/grill-me/SKILL.md",
+    ".claude/skills/verify/SKILL.md",
+    ".claude/agents/code-reviewer.md",
+    ".claude/agents/docs-keeper.md",
+    ".cursor/rules/project.mdc",
+    ".cursor/rules/backend.mdc",
+    ".github/copilot-instructions.md",
+    ".github/instructions/frontend.instructions.md",
+    ".gemini/settings.json",
+    ".geminiignore",
+  ])
+    assert.ok(ctx.project.has(f), `missing ${f}`);
+  assert.match(ctx.project.files.get("CLAUDE.md"), /^@AGENTS\.md/);
+  for (const f of [...ctx.project.files.keys()].filter((f) => f.endsWith("SKILL.md") || f.startsWith(".claude/agents/")))
+    assert.match(ctx.project.files.get(f), /^---\nname: [a-z-]+\ndescription: .{40,}/, `bad frontmatter in ${f}`);
+  const deny = JSON.parse(ctx.project.files.get(".claude/settings.json")).permissions.deny;
+  assert.ok(deny.includes("Read(./**/node_modules/**)"));
+  assert.match(ctx.project.files.get("README.md"), /## Working with AI agents/);
+  // The root brief is read on every task, so it has to stay small.
+  assert.ok(ctx.project.files.get("AGENTS.md").length < 3000, "root AGENTS.md is too long");
+});
+
+test("no AI tools means no AI files", () => {
+  const ctx = buildProject(config({ backend: backends[0], ai: [] }));
+  assert.ok(!ctx.project.has("AGENTS.md"));
+  assert.ok(![...ctx.project.files.keys()].some((f) => f.startsWith(".claude/")));
 });
 
 test("parseArgs reads flags", () => {
@@ -131,7 +173,10 @@ test("parseArgs reads flags", () => {
   assert.equal(flags.install, false);
   assert.deepEqual(flags.extras, ["docker", "ci"]);
   assert.throws(() => parseArgs(["--preset", "nope"]));
+  assert.deepEqual(parseArgs(["--ai", "claude,skills"]).ai, ["claude", "skills"]);
+  assert.deepEqual(parseArgs(["--ai", "none"]).ai, []);
+  assert.throws(() => parseArgs(["--ai", "clippy"]));
   assert.equal(parseArgs(["app", "--type", "mobile"]).type, "mobile");
-  assert.deepEqual(parseArgs(["--extras", "ai, agents,mcp"]).extras, ["ai", "agents", "mcp"]);
+  assert.deepEqual(parseArgs(["--extras", "ai, docker"]).extras, ["ai", "docker"]);
   assert.throws(() => parseArgs(["--extras", "docker,nope"]));
 });
