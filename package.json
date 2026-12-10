@@ -1,6 +1,6 @@
 {
   "name": "create-apen",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Scaffold production-ready MERN, PERN, Next.js + .NET, Vue + FastAPI, React Native (Expo) mobile apps and more — with your folder structure, naming conventions, Docker, docs and AI agent setup. By Apen Apps.",
   "type": "module",
   "bin": {
