@@ -99,6 +99,9 @@ function tidy(code) {
       .replace(/(\S)  +=/g, "$1 =")
       .replace(/(\w) +([),;])/g, "$1$2")
       .replace(/\n{3,}/g, "\n\n")
+      // `import { cva, type X }` and multi-line inline prop types.
+      .replace(/^(import \{.*\w), \}/gm, "$1 }")
+      .replace(/^\}\s*\n\) \{$/gm, "}) {")
       .replace(/^\n+/, "")
       .trimEnd() + "\n"
   );

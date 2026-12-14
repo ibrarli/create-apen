@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import * as p from "./ui/prompts.js";
 import { banner, bold, dim, orange, blue, gradient } from "./ui/theme.js";
 import { collectConfig, Cancelled } from "./questions.js";
-import { FRONTENDS, BACKENDS, PRESETS, EXTRAS, AI_TOOLS, port, label, isMobile } from "./catalog.js";
+import { FRONTENDS, BACKENDS, PRESETS, EXTRAS, AI_TOOLS, port, label, isMobile, extraFits } from "./catalog.js";
 import { Project } from "./utils/project.js";
 import { hasCommand, commandVersion, run, detectPackageManager, runScript } from "./utils/exec.js";
 import { pascal, snake } from "./utils/naming.js";
@@ -46,6 +46,7 @@ ${bold("Examples")}
   npx create-apen my-shop --preset mern
   npx create-apen dashboard --preset next-dotnet --yes
   npx create-apen web --type frontend --frontend vue
+  npx create-apen admin --preset pern --extras docker,env,apen-ui,apen-icons
   npx create-apen app --type mobile --yes
   npx create-apen shop --preset expo-express --extras docker,env,ai --ai agents,claude,mcp
   npx create-apen api --type backend --backend fastapi --ai agents,claude,skills,subagents
@@ -94,6 +95,8 @@ export function buildProject(config) {
   const be = config.backend;
   const fullstack = Boolean(fe && be);
   const mobile = Boolean(fe && isMobile(fe.framework));
+  const withExtra = (value) => config.extras.includes(value) && extraFits(value, fe);
+  const apenUi = withExtra("apen-ui");
   const dotnetVersion = be?.framework === "dotnet" ? commandVersion("dotnet") : null;
   const ctx = {
     project,
@@ -103,6 +106,8 @@ export function buildProject(config) {
     // Folder of the client app in a full-stack repo: "frontend" (web) or "mobile" (Expo).
     feDir: mobile ? "mobile" : "frontend",
     ai: config.extras.includes("ai"),
+    apenUi,
+    apenIcons: withExtra("apen-icons"),
     packageName: config.packageName,
     title: pascal(config.packageName.split("-").filter(Boolean)).replace(/([a-z0-9])([A-Z])/g, "$1 $2") || "Apen App",
     dbName: snake(config.packageName.split("-").filter(Boolean)) || "app",
@@ -114,6 +119,7 @@ export function buildProject(config) {
       fe && label(FRONTENDS, fe.framework).replace(" (App Router)", ""),
       be && label(BACKENDS, be.framework).replace("Node.js + ", "").replace(" Web API (.NET)", "").replace("Python + ", ""),
       be && be.database !== "none" && { mongodb: "MongoDB", postgres: "PostgreSQL", mysql: "MySQL", sqlserver: "SQL Server", sqlite: "SQLite" }[be.database],
+      apenUi && "Apen UI",
       config.extras.includes("docker") && "Docker",
       config.extras.includes("ai") && "Claude AI",
     ].filter(Boolean),
@@ -265,7 +271,8 @@ export async function main(argv = process.argv.slice(2)) {
   ].filter(Boolean);
   const keyWhere = config.backend?.framework === "dotnet" ? "as an environment variable" : `in ${ctx.fullstack ? "backend/" : ""}.env`;
   const aiHint = ctx.ai && config.backend ? [dim(`AI chat: run \`ant auth login\`, or set ANTHROPIC_API_KEY ${keyWhere}.`), ""] : [];
+  const uiHint = ctx.apenUi ? [dim(`More components: npx apen-ui@latest add${ctx.fullstack ? ` (in ${ctx.feDir}/)` : ""}`)] : [];
   const agentHint = ctx.aiInfo ? [dim("AGENTS.md briefs your AI coding agent.")] : [];
-  p.note([...next.map((l) => `${dim("$")} ${l}`), "", ...urls, "", ...aiHint, dim("README.md explains the structure and the request flow."), ...agentHint].join("\n"), "Next steps");
+  p.note([...next.map((l) => `${dim("$")} ${l}`), "", ...urls, "", ...aiHint, dim("README.md explains the structure and the request flow."), ...uiHint, ...agentHint].join("\n"), "Next steps");
   p.outro(`${gradient("Happy building!")} ${dim("— Apen Apps")}`);
 }

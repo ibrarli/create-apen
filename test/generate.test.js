@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildProject, parseArgs } from "../src/index.js";
 import { DATABASES, BACKEND_ARCHITECTURES, AI_TOOLS } from "../src/catalog.js";
+import { collectConfig } from "../src/questions.js";
 
 const EXTRAS = ["docker", "prettier", "ci", "env"];
 const AI = AI_TOOLS.map((t) => t.value);
@@ -157,6 +158,55 @@ test("AI agent files share one AGENTS.md brief and load per side", () => {
   assert.match(ctx.project.files.get("README.md"), /## Working with AI agents/);
   // The root brief is read on every task, so it has to stay small.
   assert.ok(ctx.project.files.get("AGENTS.md").length < 3000, "root AGENTS.md is too long");
+});
+
+// Every "@/…" import must point at a generated file, with the exact same casing.
+function checkImports(ctx, label) {
+  for (const [file, content] of ctx.project.files) {
+    if (!/\.(ts|tsx|js|jsx)$/.test(file)) continue;
+    for (const [, spec] of content.matchAll(/from "@\/([^"]+)"/g)) {
+      const found = ["", ".ts", ".tsx", ".js", ".jsx", "/index.ts", "/index.js"].some((ext) => ctx.project.has(`src/${spec}${ext}`));
+      assert.ok(found, `${label} → ${file} imports missing @/${spec}`);
+    }
+  }
+}
+
+test("Apen UI and Apen Icons generate for every React and Next.js combination", () => {
+  for (const fe of frontends.filter((f) => f.framework !== "vue"))
+    for (const picked of [["apen-ui"], ["apen-icons"], ["apen-ui", "apen-icons"]]) {
+      const ctx = buildProject(config({ frontend: fe, extras: [...AI_EXTRAS, ...picked] }));
+      const label = `${picked} ${JSON.stringify(fe)}`;
+      const files = ctx.project.files;
+      check(ctx, label);
+      checkImports(ctx, label);
+      const ui = picked.includes("apen-ui") && fe.styling === "tailwind";
+      const icons = picked.includes("apen-icons");
+      const deps = JSON.parse(files.get("package.json")).dependencies;
+      assert.equal("radix-ui" in deps, ui, `${label}: radix-ui`);
+      assert.equal("apen-icons" in deps, icons, `${label}: apen-icons`);
+      assert.ok(Object.values(deps).every(Boolean), `${label}: dependency without a version`);
+      const source = [...files].filter(([f]) => f.startsWith("src/")).map(([, c]) => c).join("\n");
+      assert.equal(source.includes('from "apen-icons"'), icons, `${label}: icon imports`);
+      assert.equal(ctx.project.has("apen.json"), ui, `${label}: apen.json`);
+      if (ui) {
+        const { aliases, css } = JSON.parse(files.get("apen.json"));
+        const ext = fe.language === "ts" ? "tsx" : "jsx";
+        assert.ok(ctx.project.has(`${aliases.ui.replace("@/", "src/")}/button.${ext}`), `${label}: button.${ext}`);
+        assert.ok(![...files.keys()].some((f) => /\/Button\.\w+$/.test(f)), `${label}: second Button file`);
+        assert.match(files.get(css), /^@import "tailwindcss";\n@import "tw-animate-css";[\s\S]*Apen UI theme/, `${label}: theme`);
+        assert.match(files.get("AGENTS.md"), /npx apen-ui@latest add/, `${label}: AGENTS.md`);
+      }
+    }
+});
+
+test("extras the frontend can't use are dropped", async () => {
+  const pick = async (args) => (await collectConfig(parseArgs([...args, "--yes", "--extras", "env,apen-ui,apen-icons"]))).extras;
+  assert.deepEqual(await pick(["a", "--type", "frontend", "--frontend", "next"]), ["env", "apen-ui", "apen-icons"]);
+  assert.deepEqual(await pick(["a", "--type", "frontend", "--frontend", "vue"]), ["env"]);
+  assert.deepEqual(await pick(["a", "--type", "mobile"]), ["env"]);
+  assert.deepEqual(await pick(["a", "--type", "backend"]), ["env"]);
+  const defaults = await collectConfig(parseArgs(["a", "--preset", "mern", "--yes"]));
+  assert.ok(!defaults.extras.some((e) => e.startsWith("apen-")), "Apen UI and Apen Icons are opt-in");
 });
 
 test("no AI tools means no AI files", () => {

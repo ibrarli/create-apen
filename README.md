@@ -54,6 +54,7 @@ Skip the questions:
 npx create-apen my-shop --preset mern --yes
 npx create-apen dashboard --preset next-dotnet --yes --pm pnpm
 npx create-apen web --type frontend --frontend vue
+npx create-apen admin --preset pern --extras docker,env,apen-ui,apen-icons
 npx create-apen app --type mobile --yes
 npx create-apen shop --preset expo-express --extras docker,env,ai --ai agents,claude,mcp
 ```
@@ -112,6 +113,8 @@ Pick **Mobile app only**, or choose React Native (Expo) as the client of a full-
 - **GitHub Actions CI**: builds every app, plus `docker compose build`.
 - **.env files**: `.env` and `.env.example` for every app.
 - **AI chat feature** (opt-in): `POST /api/chat` on the backend, calling the Claude API (`claude-opus-5-5`) through the official Anthropic SDK for Node.js, Python or .NET, and a chat panel on the home page or screen. The API key stays on the server. Sign in with `ant auth login` or set `ANTHROPIC_API_KEY`.
+- **Apen UI** (opt-in, React or Next.js with Tailwind CSS): copies the [Apen UI](https://www.npmjs.com/package/apen-ui) theme and its button, card, badge, alert and skeleton components into your project, and builds the starter screens with them. Add more with `npx apen-ui@latest add dialog sidebar`.
+- **Apen Icons** (opt-in, React or Next.js): installs [apen-icons](https://www.npmjs.com/package/apen-icons), 1,000+ rounded icons, and uses them in the starter screens. Works with or without Apen UI.
 
 ### AI coding agents
 
@@ -152,7 +155,7 @@ npx create-apen [project-name] [options]
 --type <type>       fullstack | frontend | mobile | backend
 --frontend <name>   react | next | vue | expo
 --backend <name>    express | dotnet | fastapi
---extras <list>     comma-separated: docker,prettier,ci,env,ai
+--extras <list>     comma-separated: docker,prettier,ci,env,ai,apen-ui,apen-icons
 --ai <list>         comma-separated: agents,claude,skills,subagents,mcp,cursor,copilot,gemini (or none)
 --pm <name>         npm | pnpm | yarn | bun
 --no-install        skip installing dependencies
@@ -192,12 +195,14 @@ src/
 ├── ui/                   # Apen-themed prompts (built on @clack/core) and colors
 ├── utils/                # in-memory project tree, TS→JS emitter, naming, process helpers
 └── generators/
-    ├── frontend/         # react.js (React + Next.js), vue.js, expo.js (React Native), folder-structure map, styles
+    ├── frontend/         # react.js (React + Next.js), vue.js, expo.js (React Native), folder-structure map, styles, apen-ui.js
     ├── backend/          # express.js, dotnet.js, fastapi.js
     └── shared/           # docker, root files (CI, gitignore, scripts), README, AI agent files (ai.js)
 ```
 
 Templates are written once in TypeScript. JavaScript variants come from stripping the types with [sucrase](https://github.com/alangpierce/sucrase), so the two never drift apart.
+
+Apen UI components are not stored here. They come from the registry inside the `apen-ui` package, pinned to an exact version in `package.json`; bump it to ship newer components.
 
 ## Contributing
 

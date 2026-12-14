@@ -99,6 +99,46 @@ export const STYLES = {
   },
 };
 
+// Tailwind overrides when Apen UI is selected: theme tokens instead of fixed colors, so the starter
+// follows the theme (and dark mode). Keys that are missing here fall back to STYLES.
+export const APEN_UI_STYLES = {
+  header: {
+    root: { tw: "border-b border-border bg-card/80 backdrop-blur" },
+    logo: { tw: "font-heading text-lg font-bold tracking-tight" },
+    tagline: { tw: "text-xs text-muted-foreground" },
+  },
+  mainLayout: {
+    root: { tw: "min-h-screen bg-background text-foreground" },
+  },
+  userCard: {
+    root: {
+      tw: "w-full cursor-pointer rounded-2xl border border-border bg-background p-4 text-left transition outline-none hover:bg-accent focus-visible:ring-4 focus-visible:ring-ring/25",
+    },
+    selected: { tw: "border-transparent ring-2 ring-primary" },
+    name: { tw: "block font-semibold" },
+    email: { tw: "block text-sm text-muted-foreground" },
+  },
+  userList: {
+    skeleton: { tw: "h-20 rounded-2xl" },
+    empty: { tw: "rounded-2xl border border-dashed border-input p-6 text-center text-sm text-muted-foreground" },
+  },
+  homePage: {
+    title: { tw: "text-4xl font-bold tracking-tight" },
+    lead: { tw: "max-w-2xl text-muted-foreground" },
+  },
+  chatPanel: {
+    root: { tw: "mt-12" },
+    content: { tw: "space-y-4" },
+    empty: { tw: "text-sm text-muted-foreground" },
+    user: { tw: "self-end bg-primary text-primary-foreground" },
+    assistant: { tw: "self-start bg-muted text-foreground" },
+  },
+  notFoundPage: {
+    code: { tw: "text-brand-gradient font-heading text-6xl font-bold" },
+    text: { tw: "text-muted-foreground" },
+  },
+};
+
 export const BASE_CSS = `*,
 *::before,
 *::after {

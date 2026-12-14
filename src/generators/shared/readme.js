@@ -134,6 +134,8 @@ export function stackRows(ctx) {
   if (fe) {
     rows.push([ctx.mobile ? "Mobile app" : "Frontend", `${label(FRONTENDS, fe.framework)} (${fe.language === "ts" ? "TypeScript" : "JavaScript"})`]);
     rows.push(["Styling", stylingLabel(fe)]);
+    if (ctx.apenUi) rows.push(["UI components", "[Apen UI](https://github.com/ibrarli/ui)"]);
+    if (ctx.apenIcons) rows.push(["Icons", "[Apen Icons](https://github.com/ibrarli/icons)"]);
     const state = fe.state.map((s) => (s === "pinia" ? "Pinia" : label(REACT_STATE, s)));
     if (state.length) rows.push(["State / data", state.join(", ")]);
     if (fe.framework === "expo") rows.push(["Routing", "Expo Router (file-based, `src/app/`)"]);
@@ -379,7 +381,9 @@ export function frontendConventions(ctx) {
 - **Imports** use the \`@/\` alias for \`src/\` (configured in ${fe.framework === "next" || fe.framework === "expo" ? "`tsconfig`/`jsconfig`" : "`vite.config` and `tsconfig`/`jsconfig`"}).${fe.framework === "expo" ? "\n- **Routes vs screens.** Files in `src/app/` are Expo Router routes that only re-export a screen; screens and everything else live outside `src/app/`." : ""}${fe.structure === "feature" ? "\n- **Feature boundaries.** Import a feature through its `index` file (`@/features/users`), never its internals." : ""}
 - **Data access.** Components → ${fe.framework === "vue" ? "composables" : "hooks"} → services → \`apiClient\`. Only \`apiClient\` knows about \`fetch\`.
 - **Styling.** ${
-    fe.styling === "tailwind"
+    ctx.apenUi
+      ? "Tailwind utility classes with the Apen UI theme tokens (`bg-card`, `text-muted-foreground`, `bg-primary`, `bg-brand-gradient`…), defined in the global stylesheet. Use tokens, not fixed colors, so dark mode (`.dark` on `<html>`) keeps working."
+      : fe.styling === "tailwind"
       ? "Tailwind utility classes; brand tokens (`brand-blue`, `brand-orange`) live in the `@theme` block of the global stylesheet."
       : fe.styling === "modules"
         ? fe.framework === "vue"
@@ -388,7 +392,11 @@ export function frontendConventions(ctx) {
         : fe.styling === "native"
           ? "`StyleSheet.create` at the bottom of each component file; brand colors are inline constants."
           : "One global stylesheet with BEM class names (`block__element`)."
-  }`;
+  }${
+    ctx.apenUi
+      ? `\n- **UI components.** Apen UI components are copied into \`src/${ctx.frontendInfo.uiDir}/\`, so edit them freely. Add more with \`npx apen-ui@latest add dialog select\`${ctx.fullstack ? ` (run in \`${ctx.feDir}/\`)` : ""}; \`npx apen-ui list\` shows all of them. Their files stay kebab-case because the CLI looks them up by name.`
+      : ""
+  }${ctx.apenIcons ? "\n- **Icons.** Import them by name from `apen-icons`: `import { Search } from \"apen-icons\"`. They take their color from the text around them." : ""}`;
 }
 
 export function backendConventions(ctx) {

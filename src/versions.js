@@ -23,6 +23,13 @@ export const NPM = {
   "@reduxjs/toolkit": "^2.13.0",
   "react-redux": "^9.3.0",
   "@tanstack/react-query": "^5.104.5",
+  // Apen UI + Apen Icons (component source comes from the apen-ui dependency in package.json)
+  "apen-icons": "^1.7.0",
+  "class-variance-authority": "^0.7.1",
+  clsx: "^2.1.1",
+  "radix-ui": "^1.8.4",
+  "tailwind-merge": "^3.7.3",
+  "tw-animate-css": "^1.4.0",
   // mobile (Expo SDK 58 — versions from expo/bundledNativeModules.json)
   expo: "~58.1.2",
   "expo-router": "~58.0.35",

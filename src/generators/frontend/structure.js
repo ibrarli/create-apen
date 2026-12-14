@@ -102,8 +102,9 @@ const EXPO_DIRS = [
 /**
  * Resolves roles into concrete paths for the chosen framework/structure/naming.
  * Returns { path(role) → "src/…/File.tsx", import(role) → "@/…/File", name(role) → "File" }.
+ * With `apenUi`, Button is Apen UI's own button.tsx, which is kebab-case in every convention.
  */
-export function layout({ framework, structure, naming, language }) {
+export function layout({ framework, structure, naming, language }, { apenUi = false } = {}) {
   const ts = language === "ts";
   const roles = ROLES[structure];
 
@@ -117,7 +118,7 @@ export function layout({ framework, structure, naming, language }) {
       if (role === "homePage") words = ["home", "screen"];
       if (role === "notFoundPage") words = ["not", "found", "screen"];
     }
-    const base = words[0] === "index" ? "index" : fileName(words, kind === "jsx-module" ? "module" : kind, naming);
+    const base = words[0] === "index" ? "index" : fileName(words, kind === "jsx-module" ? "module" : kind, apenUi && role === "button" ? "kebab" : naming);
     let ext;
     if (kind === "component" || kind === "jsx-module") ext = framework === "vue" ? ".vue" : ts ? ".tsx" : ".jsx";
     else ext = ts ? ".ts" : ".js";

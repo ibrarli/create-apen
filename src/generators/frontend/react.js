@@ -1,14 +1,15 @@
 // React (Vite) and Next.js (App Router) generator.
 import { layout, styler } from "./structure.js";
-import { STYLES, BASE_CSS } from "./styles.js";
+import { STYLES, APEN_UI_STYLES, BASE_CSS } from "./styles.js";
+import { writeApenUi } from "./apen-ui.js";
 import { NPM } from "../../versions.js";
 import { writeDataLayer, writeChatData, ENV_GUIDE } from "./core.js";
 
 export function generateReact(ctx) {
-  const { project, prefix, fe } = ctx;
+  const { project, prefix, fe, apenUi, apenIcons } = ctx;
   const next = fe.framework === "next";
   const ts = fe.language === "ts";
-  const L = layout(fe);
+  const L = layout(fe, { apenUi });
   const feature = fe.structure === "feature";
   const useQuery = fe.state.includes("query");
   const useZustand = fe.state.includes("zustand");
@@ -23,7 +24,7 @@ export function generateReact(ctx) {
   // Writes a component, wiring its styles for the chosen styling mode.
   const component = (rel, styleKey, build, { client = false } = {}) => {
     const words = styleKey.replace(/([A-Z])/g, " $1").toLowerCase().split(" ");
-    const s = styler(fe.styling, words, STYLES[styleKey] ?? {});
+    const s = styler(fe.styling, words, { ...STYLES[styleKey], ...(apenUi && APEN_UI_STYLES[styleKey]) });
     let code = build(s);
     const fileBase = rel.split("/").pop().replace(/\.tsx$/, "");
     if (fe.styling === "modules" && STYLES[styleKey]) {
@@ -41,16 +42,27 @@ export function generateReact(ctx) {
   // Pages import a feature through its public index; everything else imports files directly.
   const pub = (role) => (feature ? imp("featureIndex") : imp(role));
 
+  // Import line for Apen UI components, e.g. ui("card", "Card, CardTitle").
+  const ui = (file, names) => `import { ${names} } from "@/${L.dir("button")}/${file}";`;
+  // An Apen icon in front of a label, or nothing when the extra is off.
+  const icon = (name) => (apenIcons ? `<${name} size={16} /> ` : "");
+  const importLines = (...lines) => lines.filter(Boolean).join("\n");
+
   // ── lib / config / data layer ───────────────────────────
-  mod(
-    "utils",
-    `
-    /** Joins class names, skipping falsy values. */
-    export function cn(...classes: Array<string | false | null | undefined>) {
-      return classes.filter(Boolean).join(" ");
-    }
-    `
-  );
+  // With Apen UI, cn() and the base components come from its registry.
+  const apen = apenUi
+    ? writeApenUi(ctx, L, { components: ["button", "card", "badge", "alert", "skeleton", ...(ctx.ai ? ["input"] : [])], css: globalCssPath })
+    : null;
+  if (!apen)
+    mod(
+      "utils",
+      `
+      /** Joins class names, skipping falsy values. */
+      export function cn(...classes: Array<string | false | null | undefined>) {
+        return classes.filter(Boolean).join(" ");
+      }
+      `
+    );
 
   writeDataLayer(ctx, L, { serviceName, envFlavor: next ? "next" : "vite" });
 
@@ -61,19 +73,20 @@ export function generateReact(ctx) {
   }
 
   // ── components ──────────────────────────────────────────
-  component(
-    L.path("button"),
-    "button",
-    (s) => `
-    import type { ButtonHTMLAttributes } from "react";
-    import { cn } from "${imp("utils")}";
-    __STYLES__
+  if (!apen)
+    component(
+      L.path("button"),
+      "button",
+      (s) => `
+      import type { ButtonHTMLAttributes } from "react";
+      import { cn } from "${imp("utils")}";
+      __STYLES__
 
-    export function Button({ className, type = "button", ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
-      return <button type={type} className={cn(${s.expr("root")}, className)} {...props} />;
-    }
-    `
-  );
+      export function Button({ className, type = "button", ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
+        return <button type={type} className={cn(${s.expr("root")}, className)} {...props} />;
+      }
+      `
+    );
 
   component(
     L.path("header"),
@@ -159,11 +172,70 @@ export function generateReact(ctx) {
           body: `const [selectedUserId, selectUser] = useState<string | null>(null);`,
         };
 
+  const apenUserList = (s) => `
+    ${importLines(
+      selection.imports,
+      apenIcons && `import { Refresh, TriangleAlert } from "apen-icons";`,
+      ui("alert", "Alert, AlertDescription, AlertTitle"),
+      ui("button", "Button"),
+      ui("card", "Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle"),
+      ui("skeleton", "Skeleton")
+    )}
+    import { UserCard } from "${imp("userCard")}";
+    import { useUsers } from "${imp("useUsers")}";
+
+    export function UserList() {
+      const { users, isLoading, error, refetch } = useUsers();
+      ${selection.body}
+
+      return (
+        <Card>
+          <CardHeader>
+            <CardTitle>
+              <h2>Users</h2>
+            </CardTitle>
+            <CardDescription>
+              Loaded from <code>GET /api/users</code>
+            </CardDescription>
+            <CardAction>
+              <Button variant="secondary" size="sm" onClick={() => void refetch()} disabled={isLoading}>
+                ${icon("Refresh")}{isLoading ? "Loading…" : "Refresh"}
+              </Button>
+            </CardAction>
+          </CardHeader>
+          <CardContent>
+            {error ? (
+              <Alert variant="destructive">${apenIcons ? "\n                <TriangleAlert />" : ""}
+                <AlertTitle>Could not reach the API</AlertTitle>
+                <AlertDescription>{error.message}. Is the backend running?</AlertDescription>
+              </Alert>
+            ) : isLoading ? (
+              <div ${s.attr("grid")}>
+                <Skeleton ${s.attr("skeleton")} />
+                <Skeleton ${s.attr("skeleton")} />
+              </div>
+            ) : users.length === 0 ? (
+              <p ${s.attr("empty")}>
+                No users yet — create one with <code>POST /api/users</code>.
+              </p>
+            ) : (
+              <div ${s.attr("grid")}>
+                {users.map((user) => (
+                  <UserCard key={user.id} user={user} selected={user.id === selectedUserId} onSelect={selectUser} />
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      );
+    }
+    `;
+
   component(
     L.path("userList"),
     "userList",
-    (s) => `
-    ${selection.imports}
+    apen ? apenUserList : (s) => `
+    ${importLines(selection.imports, apenIcons && `import { Refresh } from "apen-icons";`)}
     import { Button } from "${imp("button")}";
     import { UserCard } from "${imp("userCard")}";
     import { useUsers } from "${imp("useUsers")}";
@@ -178,7 +250,7 @@ export function generateReact(ctx) {
           <div ${s.attr("toolbar")}>
             <h2 ${s.attr("title")}>Users</h2>
             <Button onClick={() => void refetch()} disabled={isLoading}>
-              {isLoading ? "Loading…" : "Refresh"}
+              ${icon("Refresh")}{isLoading ? "Loading…" : "Refresh"}
             </Button>
           </div>
           {error ? (
@@ -217,12 +289,82 @@ export function generateReact(ctx) {
   }
 
   if (ctx.ai) {
+    const chatSetup = `const { messages, isSending, error, send } = useChat();
+        const [draft, setDraft] = useState("");
+
+        function onSubmit(event: FormEvent<HTMLFormElement>) {
+          event.preventDefault();
+          void send(draft);
+          setDraft("");
+        }`;
+    const chatLog = (s) => `{messages.length === 0 && <p ${s.attr("empty")}>Say hi. Your message goes to the backend, which calls Claude.</p>}
+              {messages.map((message, index) => (
+                <p key={index} className={cn(${s.expr("bubble")}, message.role === "user" ? ${s.expr("user")} : ${s.expr("assistant")})}>
+                  {message.content}
+                </p>
+              ))}
+              {isSending && <p className={cn(${s.expr("bubble")}, ${s.expr("assistant")})}>Thinking…</p>}`;
+    const apenChatPanel = (s) => `
+      import { useState } from "react";
+      import type { FormEvent } from "react";
+      ${importLines(
+        apenIcons && `import { Send } from "apen-icons";`,
+        ui("alert", "Alert, AlertDescription"),
+        ui("button", "Button"),
+        ui("card", "Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle"),
+        ui("input", "Input")
+      )}
+      import { cn } from "${imp("utils")}";
+      import { useChat } from "${imp("useChat")}";
+
+      /** A minimal chat with Claude. The backend holds the API key; this only calls /api/chat. */
+      export function ChatPanel() {
+        ${chatSetup}
+
+        return (
+          <Card ${s.attr("root")}>
+            <CardHeader>
+              <CardTitle>
+                <h2>Ask Claude</h2>
+              </CardTitle>
+              <CardDescription>
+                Answers come from <code>POST /api/chat</code>
+              </CardDescription>
+            </CardHeader>
+            <CardContent ${s.attr("content")}>
+              <div ${s.attr("log")}>
+                ${chatLog(s).replaceAll("\n", "\n  ")}
+              </div>
+              {error && (
+                <Alert variant="destructive">
+                  <AlertDescription>{error.message}</AlertDescription>
+                </Alert>
+              )}
+            </CardContent>
+            <CardFooter>
+              <form className="flex w-full gap-2" onSubmit={onSubmit}>
+                <Input
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  placeholder="Ask anything…"
+                  aria-label="Message"
+                />
+                <Button type="submit" disabled={isSending || !draft.trim()}>
+                  ${icon("Send")}Send
+                </Button>
+              </form>
+            </CardFooter>
+          </Card>
+        );
+      }
+      `;
+
     component(
       L.path("chatPanel"),
       "chatPanel",
-      (s) => `
+      apen ? apenChatPanel : (s) => `
       import { useState } from "react";
-      import type { FormEvent } from "react";
+      import type { FormEvent } from "react";${apenIcons ? `\n      import { Send } from "apen-icons";` : ""}
       import { Button } from "${imp("button")}";
       import { cn } from "${imp("utils")}";
       import { useChat } from "${imp("useChat")}";
@@ -230,14 +372,7 @@ export function generateReact(ctx) {
 
       /** A minimal chat with Claude. The backend holds the API key; this only calls /api/chat. */
       export function ChatPanel() {
-        const { messages, isSending, error, send } = useChat();
-        const [draft, setDraft] = useState("");
-
-        function onSubmit(event: FormEvent<HTMLFormElement>) {
-          event.preventDefault();
-          void send(draft);
-          setDraft("");
-        }
+        ${chatSetup}
 
         return (
           <section ${s.attr("root")}>
@@ -246,13 +381,7 @@ export function generateReact(ctx) {
               <span ${s.attr("hint")}>POST /api/chat</span>
             </div>
             <div ${s.attr("log")}>
-              {messages.length === 0 && <p ${s.attr("empty")}>Say hi. Your message goes to the backend, which calls Claude.</p>}
-              {messages.map((message, index) => (
-                <p key={index} className={cn(${s.expr("bubble")}, message.role === "user" ? ${s.expr("user")} : ${s.expr("assistant")})}>
-                  {message.content}
-                </p>
-              ))}
-              {isSending && <p className={cn(${s.expr("bubble")}, ${s.expr("assistant")})}>Thinking…</p>}
+              ${chatLog(s)}
             </div>
             {error && <p ${s.attr("error")}>{error.message}</p>}
             <form ${s.attr("form")} onSubmit={onSubmit}>
@@ -264,7 +393,7 @@ export function generateReact(ctx) {
                 aria-label="Message"
               />
               <Button type="submit" disabled={isSending || !draft.trim()}>
-                Send
+                ${icon("Send")}Send
               </Button>
             </form>
           </section>
@@ -289,11 +418,13 @@ export function generateReact(ctx) {
   }
   const chatImport = ctx.ai ? `import { ChatPanel } from "${feature ? imp("chatIndex") : imp("chatPanel")}";` : "";
 
+  const badgeImport = apen ? `\n      ${ui("badge", "Badge")}` : "";
+
   const stack = JSON.stringify(ctx.stack);
   const homeBody = (s) => `
       <>
         <section ${s.attr("hero")}>
-          <p ${s.attr("eyebrow")}>Apen Apps starter</p>
+          ${apen ? `<Badge variant="brand">Apen Apps starter</Badge>` : `<p ${s.attr("eyebrow")}>Apen Apps starter</p>`}
           <h1 ${s.attr("title")}>{env.appName}</h1>
           <p ${s.attr("lead")}>
             Your project is ready. The list below is loaded through the component → hook → service → API client
@@ -301,9 +432,9 @@ export function generateReact(ctx) {
           </p>
           <div ${s.attr("chips")}>
             {STACK.map((item) => (
-              <span key={item} ${s.attr("chip")}>
+              ${apen ? `<Badge key={item} variant="secondary">` : `<span key={item} ${s.attr("chip")}>`}
                 {item}
-              </span>
+              ${apen ? "</Badge>" : "</span>"}
             ))}
           </div>
         </section>
@@ -338,6 +469,9 @@ export function generateReact(ctx) {
       })()
     : false;
 
+  // `pad` is the indentation of the line the link sits on.
+  const homeLink = (link, pad) => (apen ? `<Button asChild>\n${pad}  ${link}\n${pad}</Button>` : link);
+
   if (next) {
     component(
       "src/app/page.tsx",
@@ -345,7 +479,7 @@ export function generateReact(ctx) {
       (s) => `
       import { UserList } from "${pub("userList")}";
       ${chatImport}
-      import { env } from "${imp("env")}";
+      import { env } from "${imp("env")}";${badgeImport}
       __STYLES__
 
       const STACK = ${stack};
@@ -361,7 +495,7 @@ export function generateReact(ctx) {
       "src/app/not-found.tsx",
       "notFoundPage",
       (s) => `
-      import Link from "next/link";
+      import Link from "next/link";${apen ? `\n      ${ui("button", "Button")}` : ""}
       __STYLES__
 
       export default function NotFound() {
@@ -369,7 +503,7 @@ export function generateReact(ctx) {
           <div ${s.attr("root")}>
             <p ${s.attr("code")}>404</p>
             <p ${s.attr("text")}>This page does not exist.</p>
-            <Link href="/">Go home</Link>
+            ${homeLink(`<Link href="/">Go home</Link>`, " ".repeat(12))}
           </div>
         );
       }
@@ -380,11 +514,15 @@ export function generateReact(ctx) {
       prefix + "src/app/layout.tsx",
       `
       import type { Metadata } from "next";
-      import type { ReactNode } from "react";
+      ${apen ? `import { Plus_Jakarta_Sans, Quicksand } from "next/font/google";\n      ` : ""}import type { ReactNode } from "react";
       import { MainLayout } from "${imp("mainLayout")}";
       ${providersFile ? `import { Providers } from "${imp("providers")}";` : ""}
       import "./globals.css";
-
+${apen ? `
+      // Apen UI reads these variables for body text and headings.
+      const jakarta = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-jakarta" });
+      const quicksand = Quicksand({ subsets: ["latin"], variable: "--font-quicksand" });
+` : ""}
       export const metadata: Metadata = {
         title: ${JSON.stringify(ctx.title)},
         description: "Scaffolded with create-apen",
@@ -392,7 +530,7 @@ export function generateReact(ctx) {
 
       export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
         return (
-          <html lang="en">
+          <html lang="en"${apen ? " className={`${jakarta.variable} ${quicksand.variable}`}" : ""}>
             <body>
               ${providersFile ? "<Providers>" : ""}
               <MainLayout>{children}</MainLayout>
@@ -411,7 +549,7 @@ export function generateReact(ctx) {
       (s) => `
       import { UserList } from "${pub("userList")}";
       ${chatImport}
-      import { env } from "${imp("env")}";
+      import { env } from "${imp("env")}";${badgeImport}
       __STYLES__
 
       const STACK = ${stack};
@@ -428,7 +566,7 @@ export function generateReact(ctx) {
         L.path("notFoundPage"),
         "notFoundPage",
         (s) => `
-        import { Link } from "react-router";
+        import { Link } from "react-router";${apen ? `\n        ${ui("button", "Button")}` : ""}
         __STYLES__
 
         export function NotFoundPage() {
@@ -436,7 +574,7 @@ export function generateReact(ctx) {
             <div ${s.attr("root")}>
               <p ${s.attr("code")}>404</p>
               <p ${s.attr("text")}>This page does not exist.</p>
-              <Link to="/">Go home</Link>
+              ${homeLink(`<Link to="/">Go home</Link>`, " ".repeat(14))}
             </div>
           );
         }
@@ -526,7 +664,7 @@ export function generateReact(ctx) {
           <meta name="viewport" content="width=device-width, initial-scale=1.0" />
           <title>${ctx.title}</title>
           <link rel="preconnect" href="https://fonts.googleapis.com" />
-          <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+          <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800${apen ? "&family=Quicksand:wght@500;600;700" : ""}&display=swap" rel="stylesheet" />
         </head>
         <body>
           <div id="root"></div>
@@ -539,19 +677,21 @@ export function generateReact(ctx) {
   }
 
   // ── global stylesheet ───────────────────────────────────
-  const globalCss =
-    fe.styling === "tailwind"
+  const globalCss = apen
+    ? `@import "tailwindcss";\n${apen.theme}`
+    : fe.styling === "tailwind"
       ? `@import "tailwindcss";\n\n@theme {\n  --color-brand-blue: #00aeef;\n  --color-brand-orange: #f15a29;\n  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;\n}\n`
       : `${BASE_CSS}\n${cssRules.length ? `\n/* Component styles (BEM: block__element) */\n${cssRules.join("\n\n")}\n` : ""}`;
   project.add(prefix + globalCssPath, globalCss);
 
   // ── config files ────────────────────────────────────────
-  writeReactConfig(ctx, { next, ts, useQuery, useZustand, useRedux, router });
+  const apenPackages = [...new Set([...(apen?.dependencies ?? []), ...(apenIcons ? ["apen-icons"] : [])])].sort();
+  writeReactConfig(ctx, { next, ts, useQuery, useZustand, useRedux, router, apenPackages });
 
   return describe(ctx, L, { next, router, hasProviders, useZustand, useRedux, globalCssPath });
 }
 
-function writeReactConfig(ctx, { next, ts, useQuery, useZustand, useRedux, router }) {
+function writeReactConfig(ctx, { next, ts, useQuery, useZustand, useRedux, router, apenPackages }) {
   const { project, prefix, fe } = ctx;
   const tailwind = fe.styling === "tailwind";
   const pick = (names) => Object.fromEntries(names.filter(Boolean).map((n) => [n, NPM[n]]));
@@ -564,6 +704,7 @@ function writeReactConfig(ctx, { next, ts, useQuery, useZustand, useRedux, route
     useZustand && "zustand",
     useRedux && "@reduxjs/toolkit",
     useRedux && "react-redux",
+    ...apenPackages,
   ]);
   const devDependencies = pick([
     !next && "vite",
@@ -733,6 +874,7 @@ function describe(ctx, L, { next, router, hasProviders, useZustand, useRedux, gl
   const js = (p) => (fe.language === "ts" ? p : p.replace(/\.tsx$/, ".jsx").replace(/\.ts$/, ".js"));
   return {
     folders,
+    uiDir: L.dir("button"),
     flowFiles: {
       component: js(L.path("userList")),
       hook: js(L.path("useUsers")),

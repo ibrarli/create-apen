@@ -172,7 +172,23 @@ export const EXTRAS = [
   { value: "ci", label: "GitHub Actions CI", hint: "build & check on every push" },
   { value: "env", label: ".env files", hint: ".env + .env.example" },
   { value: "ai", label: "AI chat feature", hint: "Claude-powered /api/chat endpoint + chat screen", default: false },
+  {
+    value: "apen-ui",
+    label: "Apen UI",
+    hint: "rounded, dashboard-ready React components copied into your project",
+    default: false,
+    frameworks: ["react", "next"],
+    styling: "tailwind",
+  },
+  { value: "apen-icons", label: "Apen Icons", hint: "1,000+ rounded React icons", default: false, frameworks: ["react", "next"] },
 ];
+
+/** Whether an extra works with the chosen frontend (null for backend-only projects). */
+export function extraFits(value, frontend) {
+  const { frameworks, styling } = EXTRAS.find((e) => e.value === value) ?? {};
+  if (!frameworks) return true;
+  return frameworks.includes(frontend?.framework) && (!styling || styling === frontend.styling);
+}
 
 /** Extras that are pre-selected (everything except opt-in features). */
 export const DEFAULT_EXTRAS = EXTRAS.filter((e) => e.default !== false).map((e) => e.value);

@@ -15,6 +15,7 @@ import {
   BACKEND_ARCHITECTURES,
   EXTRAS,
   DEFAULT_EXTRAS,
+  extraFits,
   AI_TOOLS,
   DEFAULT_AI_TOOLS,
   PACKAGE_MANAGERS,
@@ -156,13 +157,19 @@ export async function collectConfig(flags) {
   }
 
   // ── Extras & tooling ────────────────────────────────────
+  const offered = (value) => !(value === "docker" && type === "mobile") && extraFits(value, config.frontend);
   config.extras =
     flags.extras ??
     (await q.multiselect({
       message: "Extras",
-      options: EXTRAS.filter((e) => !(e.value === "docker" && type === "mobile")),
-      initialValues: DEFAULT_EXTRAS.filter((e) => !(e === "docker" && type === "mobile")),
+      options: EXTRAS.filter((e) => offered(e.value)),
+      initialValues: DEFAULT_EXTRAS.filter(offered),
     }));
+  // --extras can name something the chosen frontend can't use; say so instead of silently ignoring it.
+  for (const extra of EXTRAS.filter((e) => config.extras.includes(e.value) && !extraFits(e.value, config.frontend))) {
+    p.log.warn(`${extra.label} needs React or Next.js${extra.styling ? " with Tailwind CSS" : ""}. Skipped.`);
+    config.extras = config.extras.filter((value) => value !== extra.value);
+  }
 
   // ── AI coding agents ────────────────────────────────────
   const ai = flags.ai ?? (await q.multiselect({

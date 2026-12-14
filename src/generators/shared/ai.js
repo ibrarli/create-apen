@@ -139,7 +139,7 @@ function heavyPaths(ctx) {
 function sideSummary(ctx, side) {
   const { frontend: fe, backend: be } = ctx.config;
   const lang = (l) => (l === "ts" ? "TypeScript" : "JavaScript");
-  if (side !== "backend") return `${label(FRONTENDS, fe.framework)} · ${lang(fe.language)} · ${fe.styling === "native" ? "StyleSheet" : label(STYLING, fe.styling)}`;
+  if (side !== "backend") return `${label(FRONTENDS, fe.framework)} · ${lang(fe.language)} · ${fe.styling === "native" ? "StyleSheet" : label(STYLING, fe.styling)}${ctx.apenUi ? " · Apen UI" : ""}${ctx.apenIcons ? " · Apen Icons" : ""}`;
   return [label(BACKENDS, be.framework), be.language && lang(be.language), label(BACKEND_ARCHITECTURES[be.framework], be.architecture), DB_LABEL[be.database]]
     .filter(Boolean)
     .join(" · ");

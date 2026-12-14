@@ -31,6 +31,8 @@
     "react",
     "docker",
     "apen",
+    "apen-ui",
+    "apen-icons",
     "react-native",
     "expo",
     "mobile",
@@ -48,6 +50,7 @@
   "homepage": "https://github.com/ibrarli/create-apen#readme",
   "dependencies": {
     "@clack/core": "^1.5.1",
+    "apen-ui": "0.2.2",
     "picocolors": "^1.1.1",
     "sucrase": "^3.35.1"
   }
